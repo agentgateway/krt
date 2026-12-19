@@ -16,13 +16,13 @@ package krt
 
 import (
 	"cmp"
-	"log/slog"
 
 	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/logging"
 	"github.com/agentgateway/krt/internal/slices"
 )
 
-var log = slog.With("component", "krt")
+var log = logging.New("krt")
 
 type Metadata map[string]any
 

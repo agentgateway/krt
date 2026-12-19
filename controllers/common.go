@@ -17,7 +17,6 @@ package controllers
 import (
 	"cmp"
 	"fmt"
-	"log/slog"
 
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -26,11 +25,12 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
 
+	"github.com/agentgateway/krt/internal/logging"
 	"github.com/agentgateway/krt/internal/ptr"
 	"github.com/agentgateway/krt/internal/slices"
 )
 
-var log = slog.With("component", "controllers")
+var log = logging.New("controllers")
 
 // Object is a union of runtime + meta objects. Essentially every k8s object meets this interface.
 // and certainly all that we care about.

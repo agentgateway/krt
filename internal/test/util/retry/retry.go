@@ -17,13 +17,13 @@ package retry
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 
+	"github.com/agentgateway/krt/internal/logging"
 	"github.com/agentgateway/krt/internal/test"
 )
 
-var scope = slog.With("component", "retry")
+var scope = logging.New("retry")
 
 const (
 	// DefaultTimeout the default timeout for the entire retry operation
