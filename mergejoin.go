@@ -15,18 +15,18 @@
 package krt
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"k8s.io/client-go/tools/cache"
 
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/controllers"
-	istiolog "istio.io/istio/pkg/log"
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/queue"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/util/sets"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/ptr"
+	"github.com/agentgateway/krt/internal/sets"
+	"github.com/agentgateway/krt/internal/slices"
+	"github.com/agentgateway/krt/kube"
 )
 
 type collectionLister[T any] interface {
@@ -41,7 +41,7 @@ type mergejoin[T any] struct {
 	collections    collectionLister[T]
 
 	// log is a logger for the collection, with additional labels already added to identify it.
-	log *istiolog.Scope
+	log *slog.Logger
 	// internal indexes
 	indexes map[string]joinCollectionIndex[T]
 	// eventHandlers is a list of event handlers registered for the collection. On any changes, each will be notified.
@@ -54,7 +54,7 @@ type mergejoin[T any] struct {
 
 	synced   chan struct{}
 	stop     <-chan struct{}
-	queue    queue.Instance
+	queue    *taskQueue
 	metadata Metadata
 
 	syncer   Syncer
@@ -84,7 +84,7 @@ func (c joinCollectionIndex[T]) LookupFiltered(key string, filter func(T) bool) 
 	for k := range keys {
 		v, f := c.parent.outputs[k]
 		if !f {
-			log.WithLabels("key", k).Errorf("invalid index state, object does not exist")
+			log.Error("invalid index state, object does not exist", "key", k)
 			continue
 		}
 		if filter == nil || filter(v) {
@@ -246,7 +246,7 @@ func (j *mergejoin[T]) onSubCollectionEventHandler(o []Event[T]) {
 		if ev.Event == controllers.EventDelete {
 			oldRes, f := j.outputs[objKey]
 			if !f {
-				j.log.WithLabels("iKey", objKey).Errorf("invalid event, deletion of non-existent object")
+				j.log.Error("invalid event, deletion of non-existent object", "iKey", objKey)
 				continue
 			}
 			e := Event[T]{
@@ -258,8 +258,8 @@ func (j *mergejoin[T]) onSubCollectionEventHandler(o []Event[T]) {
 			for _, index := range j.indexes {
 				index.delete(oldRes, objKey)
 			}
-			if j.log.DebugEnabled() {
-				j.log.WithLabels("res", objKey).Debugf("handled delete")
+			if j.log.Enabled(context.Background(), slog.LevelDebug) {
+				j.log.Debug("handled delete", "res", objKey)
 			}
 		} else {
 			// We can trust these events as authoritative because we checked the state of the collections
@@ -280,7 +280,7 @@ func (j *mergejoin[T]) onSubCollectionEventHandler(o []Event[T]) {
 				if oldObj == nil && EnableAssertions {
 					panic(fmt.Sprintf("newObj and oldObj are both nil; how did we get here? for key %v", objKey))
 				}
-				j.log.WithLabels("iKey", objKey).Errorf("invalid event, Old has value but New is nil for non Delete event")
+				j.log.Error("invalid event, Old has value but New is nil for non Delete event", "iKey", objKey)
 				continue
 			}
 		}
@@ -289,8 +289,8 @@ func (j *mergejoin[T]) onSubCollectionEventHandler(o []Event[T]) {
 			index.update(ev, objKey)
 		}
 
-		if j.log.DebugEnabled() {
-			j.log.WithLabels("res", objKey, "type", ev.Event).Debugf("handled")
+		if j.log.Enabled(context.Background(), slog.LevelDebug) {
+			j.log.Debug("handled", "res", objKey, "type", ev.Event)
 		}
 		events = append(events, ev)
 	}
@@ -299,8 +299,8 @@ func (j *mergejoin[T]) onSubCollectionEventHandler(o []Event[T]) {
 	if len(events) == 0 {
 		return
 	}
-	if j.log.DebugEnabled() {
-		j.log.WithLabels("events", len(events)).Debugf("calling handlers")
+	if j.log.Enabled(context.Background(), slog.LevelDebug) {
+		j.log.Debug("calling handlers", "events", len(events))
 	}
 	j.eventHandlers.Distribute(events, !j.HasSynced())
 }
@@ -365,19 +365,6 @@ func (j *mergejoin[T]) calculateMerged(k string) *T {
 	return j.merge(found)
 }
 
-func (j *mergejoin[T]) updateIndexLocked(e Event[T], key Key[T]) {
-	switch e.Event {
-	case controllers.EventAdd, controllers.EventUpdate:
-		for _, index := range j.indexes {
-			index.update(e, key)
-		}
-	case controllers.EventDelete:
-		for _, index := range j.indexes {
-			index.delete(*e.Old, key)
-		}
-	}
-}
-
 func (j *mergejoin[T]) runQueue() {
 	defer maybeUnregisterCollectionFromDebugger(j, j.debugger)
 	// Wait until all underlying collections are synced before registering
@@ -392,9 +379,8 @@ func (j *mergejoin[T]) runQueue() {
 	regs := []HandlerRegistration{}
 	for _, c := range j.collections.getCollections() {
 		regs = append(regs, c.RegisterBatch(func(events []Event[T]) {
-			j.queue.Push(func() error {
+			j.queue.push(func() {
 				j.onSubCollectionEventHandler(events)
-				return nil
 			})
 		}, true))
 	}
@@ -414,7 +400,7 @@ func (j *mergejoin[T]) runQueue() {
 	}
 
 	setProfilerLabels(j.collectionName)
-	j.queue.Run(j.stop)
+	j.queue.run(j.stop)
 }
 
 type collections[T any] []Collection[T]
@@ -436,7 +422,7 @@ func JoinWithMergeCollection[T any](cs []Collection[T], merge func(ts []T) *T, o
 		collectionName: o.name,
 		collections:    collections[T](cs),
 		id:             nextUID(),
-		log:            log.WithLabels("owner", o.name),
+		log:            log.With("owner", o.name),
 		outputs:        make(map[Key[T]]T),
 		indexes:        make(map[string]joinCollectionIndex[T]),
 		eventHandlers:  newHandlerSet[T](),
@@ -454,10 +440,10 @@ func JoinWithMergeCollection[T any](cs []Collection[T], merge func(ts []T) *T, o
 	maybeRegisterCollectionForDebugging(j, o.debugger)
 
 	// Create our queue. When it syncs (that is, all items that were present when Run() was called), we mark ourselves as synced.
-	j.queue = queue.NewWithSync(func() {
+	j.queue = newTaskQueue(func() {
 		close(j.synced)
-		j.log.Infof("%v synced (uid %v)", j.name(), j.uid())
-	}, j.collectionName)
+		j.log.Info(fmt.Sprintf("%v synced (uid %v)", j.name(), j.uid()))
+	})
 
 	// The queue will process the initial state and mark ourselves as synced (from the NewWithSync callback)
 	go j.runQueue()

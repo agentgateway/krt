@@ -17,26 +17,25 @@ package krt_test
 import (
 	"cmp"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"testing"
 
 	"go.uber.org/atomic"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	istioclient "istio.io/client-go/pkg/apis/networking/v1"
-	"istio.io/istio/pkg/config"
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/kclient/clienttest"
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/log"
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
-	"istio.io/istio/pkg/util/sets"
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/internal/ptr"
+	"github.com/agentgateway/krt/internal/sets"
+	"github.com/agentgateway/krt/internal/slices"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/kubetest"
+	"github.com/agentgateway/krt/internal/test/util/assert"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kclient/clienttest"
 )
 
 func testOptions(t test.Failer) krt.OptionsBuilder {
@@ -51,18 +50,6 @@ type SimpleSizedPod struct {
 type RenamedSimplePod struct {
 	Key string
 	SimplePod
-}
-
-type pointerNamed string
-
-func (p *pointerNamed) ResourceName() string {
-	return string(*p)
-}
-
-func TestObjectWithClusterPointerReceiverKey(t *testing.T) {
-	value := pointerNamed("key")
-	wrapped := krt.ObjectWithCluster[pointerNamed]{Object: &value}
-	assert.Equal(t, krt.GetKey(wrapped), "key")
 }
 
 func (r RenamedSimplePod) ResourceName() string {
@@ -110,7 +97,13 @@ func SizedPodCollection(pods krt.Collection[*corev1.Pod], opts krt.OptionsBuilde
 	}, opts.WithName("SizedPods")...)
 }
 
-func NewNamed(n config.Namer) Named {
+// namer is istio's config.Namer.
+type namer interface {
+	GetName() string
+	GetNamespace() string
+}
+
+func NewNamed(n namer) Named {
 	return Named{
 		Namespace: n.GetNamespace(),
 		Name:      n.GetName(),
@@ -170,12 +163,12 @@ func SimpleServiceCollection(services krt.Collection[*corev1.Service], opts krt.
 }
 
 func NamedSimpleServiceCollectionFromEntries(
-	entries krt.Collection[*istioclient.ServiceEntry],
+	entries krt.Collection[*networkingv1.NetworkPolicy],
 	opts krt.OptionsBuilder,
 	name string,
 ) krt.Collection[SimpleService] {
-	return krt.NewCollection(entries, func(ctx krt.HandlerContext, i *istioclient.ServiceEntry) *SimpleService {
-		l := i.Spec.WorkloadSelector.GetLabels()
+	return krt.NewCollection(entries, func(ctx krt.HandlerContext, i *networkingv1.NetworkPolicy) *SimpleService {
+		l := i.Spec.PodSelector.MatchLabels
 		if l == nil {
 			return nil
 		}
@@ -186,7 +179,7 @@ func NamedSimpleServiceCollectionFromEntries(
 	}, opts.WithName(name)...)
 }
 
-func SimpleServiceCollectionFromEntries(entries krt.Collection[*istioclient.ServiceEntry], opts krt.OptionsBuilder) krt.Collection[SimpleService] {
+func SimpleServiceCollectionFromEntries(entries krt.Collection[*networkingv1.NetworkPolicy], opts krt.OptionsBuilder) krt.Collection[SimpleService] {
 	return NamedSimpleServiceCollectionFromEntries(entries, opts, "SimpleService")
 }
 
@@ -225,13 +218,13 @@ func (n NamespaceIPs) ResourceName() string {
 }
 
 func init() {
-	log.FindScope("krt").SetOutputLevel(log.DebugLevel)
+	slog.SetLogLoggerLevel(slog.LevelDebug)
 }
 
 func TestCollectionSimple(t *testing.T) {
 	stop := test.NewStop(t)
 	opts := testOptions(t)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	kpc := kclient.New[*corev1.Pod](c)
 	pc := clienttest.Wrap(t, kpc)
 	pods := krt.WrapClient[*corev1.Pod](kpc, opts.WithName("Pods")...)
@@ -289,7 +282,7 @@ func TestFetchSorted(t *testing.T) {
 func TestCollectionInitialState(t *testing.T) {
 	stop := test.NewStop(t)
 	opts := testOptions(t)
-	c := kube.NewFakeClient(
+	c := kubetest.NewFakeClient(
 		&corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      "pod",
@@ -320,7 +313,7 @@ func TestCollectionInitialState(t *testing.T) {
 func TestCollectionHandlerSync(t *testing.T) {
 	stop := test.NewStop(t)
 	opts := testOptions(t)
-	c := kube.NewFakeClient(
+	c := kubetest.NewFakeClient(
 		&corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      "pod",
@@ -347,7 +340,7 @@ func TestCollectionHandlerSync(t *testing.T) {
 func TestCollectionMerged(t *testing.T) {
 	stop := test.NewStop(t)
 	opts := testOptions(t)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	pods := krt.NewInformer[*corev1.Pod](c, opts.WithName("Pods")...)
 	services := krt.NewInformer[*corev1.Service](c, opts.WithName("Services")...)
 	c.RunAndWait(stop)
@@ -413,7 +406,7 @@ type PodSizeCount struct {
 func TestCollectionCycle(t *testing.T) {
 	stop := test.NewStop(t)
 	opts := testOptions(t)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	pods := krt.NewInformer[*corev1.Pod](c, opts.WithName("Pods")...)
 	c.RunAndWait(stop)
 	pc := clienttest.Wrap(t, kclient.New[*corev1.Pod](c))
@@ -573,7 +566,7 @@ func TestCollectionMultipleFetch(t *testing.T) {
 		Named
 		Configs []string
 	}
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	kpc := kclient.New[*corev1.Pod](c)
 	kcc := kclient.New[*corev1.ConfigMap](c)
 	pc := clienttest.Wrap(t, kpc)
@@ -632,7 +625,7 @@ func TestCollectionMultipleFetch(t *testing.T) {
 func TestCollectionMultipleFetchAllAndKey(t *testing.T) {
 	stop := test.NewStop(t)
 	opts := testOptions(t)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	kpc := kclient.New[*corev1.Pod](c)
 	pc := clienttest.Wrap(t, kpc)
 	podsCol := krt.WrapClient[*corev1.Pod](kpc, opts.WithName("Pods")...)
@@ -733,7 +726,7 @@ func TestCollectionFetchWithSuppressChange(t *testing.T) {
 func TestCollectionMultipleFetchKeys(t *testing.T) {
 	stop := test.NewStop(t)
 	opts := testOptions(t)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	kpc := kclient.New[*corev1.Pod](c)
 	pc := clienttest.Wrap(t, kpc)
 	podsCol := krt.WrapClient[*corev1.Pod](kpc, opts.WithName("Pods")...)
@@ -869,7 +862,7 @@ func TestCollectionDiscardResult(t *testing.T) {
 
 func TestCollectionMetadata(t *testing.T) {
 	opts := testOptions(t)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	kpc := kclient.New[*corev1.Pod](c)
 	meta := krt.Metadata{
 		"key1": "value1",

@@ -16,6 +16,7 @@ package krt_test
 
 import (
 	"fmt"
+	"log/slog"
 	"net"
 	"testing"
 
@@ -26,15 +27,15 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 
-	"istio.io/istio/pkg/config/labels"
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/kclient/clienttest"
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/log"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/test"
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/labels"
+	"github.com/agentgateway/krt/internal/slices"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/kubetest"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kclient/clienttest"
+	"github.com/agentgateway/krt/kube"
 )
 
 type Workload struct {
@@ -181,7 +182,7 @@ func drainN(c chan string, n int) {
 }
 
 func BenchmarkControllers(b *testing.B) {
-	log.FindScope("krt").SetOutputLevel(log.InfoLevel)
+	slog.SetLogLoggerLevel(slog.LevelInfo)
 	watch.DefaultChanSize = 100_000
 	initialPods := []*v1.Pod{}
 	for i := 0; i < 1000; i++ {
@@ -217,7 +218,7 @@ func BenchmarkControllers(b *testing.B) {
 		})
 	}
 	benchmark := func(b *testing.B, fn func(client kube.Client, events chan string, stop <-chan struct{})) {
-		c := kube.NewFakeClient()
+		c := kubetest.NewFakeClient()
 		events := make(chan string, 1000)
 		stop := test.NewStop(b)
 		fn(c, events, stop)

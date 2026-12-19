@@ -17,12 +17,12 @@ package clienttest
 import (
 	klabels "k8s.io/apimachinery/pkg/labels"
 
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
-	"istio.io/istio/pkg/util/sets"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/sets"
+	"github.com/agentgateway/krt/internal/slices"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/util/assert"
+	"github.com/agentgateway/krt/kclient"
 )
 
 type TestClient[T controllers.Object] struct {

@@ -16,23 +16,23 @@ package krt
 
 import (
 	"fmt"
+	"log/slog"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	klabels "k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/tools/cache"
 
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/kubetypes"
-	istiolog "istio.io/istio/pkg/log"
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/slices"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/ptr"
+	"github.com/agentgateway/krt/internal/slices"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kube"
+	"github.com/agentgateway/krt/kube/kubetypes"
 )
 
 type informer[I controllers.ComparableObject] struct {
 	inf            kclient.Informer[I]
-	log            *istiolog.Scope
+	log            *slog.Logger
 	collectionName string
 	id             collectionUID
 
@@ -218,7 +218,7 @@ func WrapClient[I controllers.ComparableObject](c kclient.Informer[I], opts ...C
 	}
 	h := &informer[I]{
 		inf:            c,
-		log:            log.WithLabels("owner", o.name),
+		log:            log.With("owner", o.name),
 		collectionName: o.name,
 		id:             nextUID(),
 		eventHandlers:  &handlers[I]{},
@@ -243,7 +243,7 @@ func WrapClient[I controllers.ComparableObject](c kclient.Informer[I], opts ...C
 			return
 		}
 		close(h.synced)
-		h.log.Infof("%v synced", h.name())
+		h.log.Info(fmt.Sprintf("%v synced", h.name()))
 
 		<-o.stop
 	}()

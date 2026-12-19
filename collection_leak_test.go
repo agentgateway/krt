@@ -21,14 +21,14 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/kclient/clienttest"
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
-	"istio.io/istio/tests/util/leak"
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/internal/slices"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/kubetest"
+	"github.com/agentgateway/krt/internal/test/leak"
+	"github.com/agentgateway/krt/internal/test/util/assert"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kclient/clienttest"
 )
 
 // leakSources holds a set of long-lived source collections used by the leak
@@ -49,7 +49,7 @@ type leakSources struct {
 func setupLeakSources(t *testing.T) leakSources {
 	stop := test.NewStop(t)
 	opts := testOptions(t)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 
 	kpc := kclient.New[*corev1.Pod](c)
 	pc := clienttest.Wrap(t, kpc)
@@ -121,38 +121,6 @@ func TestMergeJoinCollectionLeak(t *testing.T) {
 			[]krt.Collection[SimplePod]{s.pods},
 			merge,
 			s.opts.With(krt.WithName("MergedPods"), krt.WithStop(derivedStop))...,
-		)
-		assert.Equal(t, merged.WaitUntilSynced(s.stop), true)
-		assert.EventuallyEqual(t, func() int { return len(merged.List()) }, 1)
-		close(derivedStop)
-	}
-}
-
-// TestNestedJoinWithMergeCollectionLeak verifies that stopping a
-// NestedJoinWithMergeCollection does not leak the handler registrations it created
-// on the (still-alive) container collection or its sub-collections.
-func TestNestedJoinWithMergeCollectionLeak(t *testing.T) {
-	s := setupLeakSources(t)
-
-	// A long-lived container collection holding a single sub-collection.
-	multi := krt.NewStaticCollection(
-		nil,
-		[]krt.Collection[SimplePod]{s.pods},
-		s.opts.WithName("MultiPods")...,
-	)
-	assert.Equal(t, multi.WaitUntilSynced(s.stop), true)
-
-	leak.Check(t)
-
-	merge := func(ts []SimplePod) *SimplePod { return &ts[0] }
-
-	const iterations = 20
-	for i := 0; i < iterations; i++ {
-		derivedStop := make(chan struct{})
-		merged := krt.NestedJoinWithMergeCollection(
-			multi,
-			merge,
-			s.opts.With(krt.WithName("NestedMergedPods"), krt.WithStop(derivedStop))...,
 		)
 		assert.Equal(t, merged.WaitUntilSynced(s.stop), true)
 		assert.EventuallyEqual(t, func() int { return len(merged.List()) }, 1)

@@ -20,11 +20,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/kclient/clienttest"
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/kubetest"
+	"github.com/agentgateway/krt/internal/test/util/assert"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kclient/clienttest"
 )
 
 // TestCollectionChangingFilterKeyDependency is a regression test for a memory leak where changing
@@ -33,7 +33,7 @@ import (
 func TestCollectionChangingFilterKeyDependency(t *testing.T) {
 	stop := test.NewStop(t)
 	opts := NewOptionsBuilder(stop, "test", GlobalDebugHandler)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	kpc := kclient.New[*corev1.Pod](c)
 	kcc := kclient.New[*corev1.ConfigMap](c)
 	pc := clienttest.Wrap(t, kpc)

@@ -19,16 +19,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/maps"
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/kubetest"
+	"github.com/agentgateway/krt/internal/test/util/assert"
+	"github.com/agentgateway/krt/kclient"
 )
 
 type dbgNamed struct {
@@ -71,7 +72,7 @@ func TestDebuggerUnregistration(t *testing.T) {
 	// register, then closes the stop channel and asserts every registration is cleaned up.
 	cases := map[string]func(_ *testing.T, opts OptionsBuilder){
 		"informer": func(t *testing.T, opts OptionsBuilder) {
-			c := kube.NewFakeClient()
+			c := kubetest.NewFakeClient()
 			kc := kclient.New[*corev1.ConfigMap](c)
 			_ = WrapClient(kc, opts.WithName("cms")...)
 			// Run the client on a separate, cleanup-closed stop so the informer's workqueue drains
@@ -104,11 +105,6 @@ func TestDebuggerUnregistration(t *testing.T) {
 			c1 := NewStaticCollection[dbgNamed](nil, nil, opts.WithName("c1")...)
 			c2 := NewStaticCollection[dbgNamed](nil, nil, opts.WithName("c2")...)
 			_ = JoinWithMergeCollection([]Collection[dbgNamed]{c1, c2}, merge, opts.WithName("merge")...)
-		},
-		"nestedjoinmerge": func(_ *testing.T, opts OptionsBuilder) {
-			inner := NewStaticCollection[dbgNamed](nil, nil, opts.WithName("inner")...)
-			multi := NewStaticCollection(nil, []Collection[dbgNamed]{inner}, opts.WithName("multi")...)
-			_ = NestedJoinWithMergeCollection(multi, merge, opts.WithName("nested")...)
 		},
 	}
 
@@ -148,11 +144,6 @@ func TestDebuggerUnregistrationBeforeSync(t *testing.T) {
 			c2 := NewStaticCollection[dbgNamed](blockingSyncer{}, nil, opts.WithName("c2")...)
 			_ = JoinWithMergeCollection([]Collection[dbgNamed]{c1, c2}, merge, opts.WithName("merge")...)
 		},
-		"nestedjoinmerge": func(_ *testing.T, opts OptionsBuilder) {
-			inner := NewStaticCollection[dbgNamed](blockingSyncer{}, nil, opts.WithName("inner")...)
-			multi := NewStaticCollection(blockingSyncer{}, []Collection[dbgNamed]{inner}, opts.WithName("multi")...)
-			_ = NestedJoinWithMergeCollection(multi, merge, opts.WithName("nested")...)
-		},
 	}
 
 	for name, build := range cases {
@@ -182,7 +173,7 @@ func TestDebugHandlerWriteJSON(t *testing.T) {
 	assert.EventuallyEqual(t, func() int { return debugCount(dh) }, 3)
 
 	dh.mu.RLock()
-	collections := maps.Values(dh.debugCollections)
+	collections := slices.Collect(maps.Values(dh.debugCollections))
 	dh.mu.RUnlock()
 
 	// Map order is random, so compare one collection at a time.

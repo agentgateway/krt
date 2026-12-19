@@ -20,21 +20,21 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
-	"istio.io/istio/pkg/config"
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/kclient/clienttest"
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/internal/ptr"
+	"github.com/agentgateway/krt/internal/slices"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/kubetest"
+	"github.com/agentgateway/krt/internal/test/util/assert"
+	"github.com/agentgateway/krt/kclient/clienttest"
 )
 
 func TestSingleton(t *testing.T) {
 	stop := test.NewStop(t)
 	opts := testOptions(t)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	ConfigMaps := krt.NewInformer[*corev1.ConfigMap](c, opts.WithName("ConfigMaps")...)
 	c.RunAndWait(stop)
 	cmt := clienttest.NewWriter[*corev1.ConfigMap](t, c)
@@ -45,7 +45,7 @@ func TestSingleton(t *testing.T) {
 		func(ctx krt.HandlerContext) *string {
 			cms := krt.Fetch(ctx, ConfigMaps)
 			return ptr.Of(slices.Join(",", slices.Map(cms, func(c *corev1.ConfigMap) string {
-				return config.NamespacedName(c).String()
+				return types.NamespacedName{Namespace: c.GetNamespace(), Name: c.GetName()}.String()
 			})...))
 		}, opts.With(
 			krt.WithName("ConfigMapNames"),

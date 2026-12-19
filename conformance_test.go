@@ -17,23 +17,19 @@ package krt_test
 import (
 	"fmt"
 	"math/rand"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/yaml"
 
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/krt"
-	krtfiles "istio.io/istio/pkg/kube/krt/files"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/internal/slices"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/kubetest"
+	"github.com/agentgateway/krt/internal/test/util/assert"
+	"github.com/agentgateway/krt/kclient"
 )
 
 type Rig[T any] interface {
@@ -156,42 +152,7 @@ func (r *manyRig) ReplaceKey(oldKey, newKey string) {
 	}
 }
 
-type fileRig struct {
-	krtfiles.FileCollection[Named]
-	rootPath string
-	t        test.Failer
-}
-
-func (r *fileRig) Register(f func(krt.Event[Named])) krt.HandlerRegistration {
-	return r.AsCollection().Register(f)
-}
-
 var metadata = krt.Metadata{"foo": "bar"}
-
-func (r *fileRig) CreateObject(key string) {
-	fp := filepath.Join(r.rootPath, strings.ReplaceAll(key, "/", "_")+".yaml")
-	ns, name, _ := strings.Cut(key, "/")
-	contents, _ := yaml.Marshal(Named{
-		Namespace: ns,
-		Name:      name,
-	})
-	err := os.WriteFile(fp, contents, 0o600)
-	assert.NoError(r.t, err)
-}
-
-func (r *fileRig) ReplaceKey(oldKey, newKey string) {
-	oldFp := filepath.Join(r.rootPath, strings.ReplaceAll(oldKey, "/", "_")+".yaml")
-	err := os.Remove(oldFp)
-	assert.NoError(r.t, err)
-	newFp := filepath.Join(r.rootPath, strings.ReplaceAll(newKey, "/", "_")+".yaml")
-	newNs, newName, _ := strings.Cut(newKey, "/")
-	contents, _ := yaml.Marshal(Named{
-		Namespace: newNs,
-		Name:      newName,
-	})
-	err = os.WriteFile(newFp, contents, 0o600)
-	assert.NoError(r.t, err)
-}
 
 // TestConformance aims to provide a 'conformance' suite for Collection implementations to ensure each collection behaves
 // the same way.
@@ -201,7 +162,7 @@ func (r *fileRig) ReplaceKey(oldKey, newKey string) {
 func TestConformance(t *testing.T) {
 	t.Run("informer", func(t *testing.T) {
 		factory := func(t *testing.T) Rig[*corev1.ConfigMap] {
-			fc := kube.NewFakeClient()
+			fc := kubetest.NewFakeClient()
 			kc := kclient.New[*corev1.ConfigMap](fc)
 			col := krt.WrapClient(kc, krt.WithStop(test.NewStop(t)), krt.WithDebugging(krt.GlobalDebugHandler), krt.WithMetadata(metadata))
 			rig := &informerRig{
@@ -273,31 +234,6 @@ func TestConformance(t *testing.T) {
 				Collection: col,
 				namespaces: namespaces,
 				names:      names,
-			}
-			return rig
-		}
-		runConformance[Named](t, factory)
-	})
-	t.Run("files", func(t *testing.T) {
-		factory := func(t *testing.T) Rig[Named] {
-			stop := test.NewStop(t)
-			root := t.TempDir()
-			fw, err := krtfiles.NewFolderWatch[[]byte](root, func(bytes []byte) ([][]byte, error) {
-				return [][]byte{bytes}, nil
-			}, stop)
-			assert.NoError(t, err)
-			col := krtfiles.NewFileCollection[[]byte, Named](fw, func(f []byte) *Named {
-				var res Named
-				err := yaml.Unmarshal(f, &res)
-				if err != nil {
-					return nil
-				}
-				return &res
-			}, krt.WithStop(stop), krt.WithDebugging(krt.GlobalDebugHandler), krt.WithMetadata(metadata))
-			rig := &fileRig{
-				FileCollection: col,
-				rootPath:       root,
-				t:              t,
 			}
 			return rig
 		}

@@ -16,6 +16,7 @@ package controllers_test
 
 import (
 	"fmt"
+	"log/slog"
 	"time"
 
 	"go.uber.org/atomic"
@@ -23,11 +24,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/log"
-	"istio.io/istio/pkg/test/util/retry"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/test/kubetest"
+	"github.com/agentgateway/krt/internal/test/util/retry"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kube"
 )
 
 // Controller represents a simple example controller show best practices for correctly writing a controller
@@ -71,14 +72,14 @@ func NewController(cl kube.Client) *Controller {
 // this we should drive the rest of the state of the world.
 func (c *Controller) Reconcile(key types.NamespacedName) error {
 	// Its often useful to shadow the log one with additional K/V context
-	log := log.WithLabels("resource", key)
+	log := slog.With("resource", key)
 	pod := c.pods.Get(key.Name, key.Namespace)
 	if pod == nil {
-		log.Infof("pod deleted")
+		log.Info("pod deleted")
 	} else {
 		c.events.Inc()
 		fmt.Println("pod has IP", pod.Status.PodIP) // Just for our test, normally use log.Info
-		log.Infof("pod has IP %v", pod.Status.PodIP)
+		log.Info("pod has IP", "ip", pod.Status.PodIP)
 	}
 	// We never have an error for this controller.
 	// If we did, it would be retried (with backoff), based on our controllers.WithMaxAttempts argument.
@@ -119,7 +120,7 @@ func (c *Controller) HasSynced() bool {
 // nolint: gocritic
 func Example() {
 	// Setup our fake client. This can be pre-populated with items.
-	c := kube.NewFakeClient(&corev1.Pod{
+	c := kubetest.NewFakeClient(&corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "test1"},
 		Status:     corev1.PodStatus{PodIP: "127.0.0.1"},
 	})

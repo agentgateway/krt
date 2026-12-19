@@ -16,6 +16,7 @@ package krt_test
 
 import (
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"testing"
@@ -23,15 +24,14 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/kclient/clienttest"
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/log"
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/internal/ptr"
+	"github.com/agentgateway/krt/internal/slices"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/kubetest"
+	"github.com/agentgateway/krt/internal/test/util/assert"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kclient/clienttest"
 )
 
 func TestLookupFiltered(t *testing.T) {
@@ -62,7 +62,7 @@ func TestLookupFiltered(t *testing.T) {
 		checkLookupFiltered(t, col, func(p SimplePod) string { return p.Namespace })
 	})
 	t.Run("informer", func(t *testing.T) {
-		client := kube.NewFakeClient(
+		client := kubetest.NewFakeClient(
 			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "a"}},
 			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "b"}},
 			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "other", Name: "c"}},
@@ -105,10 +105,8 @@ func checkLookupFiltered[T any](t *testing.T, col krt.Collection[T], namespace f
 }
 
 func BenchmarkLookupFiltered(b *testing.B) {
-	scope := log.FindScope("krt")
-	level := scope.GetOutputLevel()
-	scope.SetOutputLevel(log.InfoLevel)
-	b.Cleanup(func() { scope.SetOutputLevel(level) })
+	level := slog.SetLogLoggerLevel(slog.LevelInfo)
+	b.Cleanup(func() { slog.SetLogLoggerLevel(level) })
 	for _, size := range []int{100, 10000} {
 		b.Run(strconv.Itoa(size), func(b *testing.B) {
 			objects := make([]Named, size)
@@ -159,33 +157,10 @@ func TestIndexFetchFilteredUpdates(t *testing.T) {
 	assert.EventuallyEqual(t, result.Get, ptr.Of("0"))
 }
 
-func TestIndexFetchOne(t *testing.T) {
-	opts := testOptions(t)
-	pod := SimplePod{Named: Named{Namespace: "ns", Name: "a"}, IP: "1.2.3.4"}
-	pods := krt.NewMutableCollection[SimplePod](nil, nil, opts.WithName("pods")...)
-	idx := krt.NewIndex(pods.AsCollection(), "namespace", func(p SimplePod) []string { return []string{p.Namespace} })
-	result := krt.NewSingleton(func(ctx krt.HandlerContext) *string {
-		match := idx.FetchOne(ctx, "ns")
-		if match == nil {
-			return ptr.Of("")
-		}
-		return ptr.Of(match.IP)
-	}, opts.WithName("result")...)
-	result.AsCollection().WaitUntilSynced(opts.Stop())
-	assert.Equal(t, result.Get(), ptr.Of(""))
-	pods.UpdateObject(pod)
-	assert.EventuallyEqual(t, result.Get, ptr.Of("1.2.3.4"))
-	pod.IP = "5.6.7.8"
-	pods.UpdateObject(pod)
-	assert.EventuallyEqual(t, result.Get, ptr.Of("5.6.7.8"))
-	pods.DeleteObject(krt.GetKey(pod))
-	assert.EventuallyEqual(t, result.Get, ptr.Of(""))
-}
-
 func TestIndex(t *testing.T) {
 	stop := test.NewStop(t)
 	opts := testOptions(t)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	kpc := kclient.New[*corev1.Pod](c)
 	pc := clienttest.Wrap(t, kpc)
 	pods := krt.WrapClient[*corev1.Pod](kpc, opts.WithName("Pods")...)
@@ -243,7 +218,7 @@ func TestIndex(t *testing.T) {
 func TestIndexCollection(t *testing.T) {
 	stop := test.NewStop(t)
 	opts := testOptions(t)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	kpc := kclient.New[*corev1.Pod](c)
 	pc := clienttest.Wrap(t, kpc)
 	podsCol := krt.WrapClient[*corev1.Pod](kpc, opts.WithName("Pods")...)
@@ -350,7 +325,7 @@ func (p PodCount) ResourceName() string {
 func TestIndexAsCollection(t *testing.T) {
 	stop := test.NewStop(t)
 	opts := testOptions(t)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	kpc := kclient.New[*corev1.Pod](c)
 	pc := clienttest.Wrap(t, kpc)
 	pods := krt.WrapClient[*corev1.Pod](kpc, opts.WithName("Pods")...)
@@ -443,7 +418,7 @@ func (p PodCounts) ResourceName() string {
 func TestReverseIndex(t *testing.T) {
 	stop := test.NewStop(t)
 	opts := testOptions(t)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	kpc := kclient.New[*corev1.Pod](c)
 	pc := clienttest.Wrap(t, kpc)
 	pods := krt.WrapClient[*corev1.Pod](kpc, opts.WithName("Pods")...)
@@ -506,7 +481,7 @@ func TestReverseIndex(t *testing.T) {
 
 func TestIndexAsCollectionMetadata(t *testing.T) {
 	opts := testOptions(t)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	kpc := kclient.New[*corev1.Pod](c)
 	meta := krt.Metadata{
 		"key1": "value1",

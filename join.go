@@ -18,10 +18,10 @@ import (
 	"fmt"
 	"sync"
 
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/util/sets"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/ptr"
+	"github.com/agentgateway/krt/internal/sets"
+	"github.com/agentgateway/krt/internal/slices"
 )
 
 type join[T any] struct {
@@ -424,7 +424,7 @@ func JoinCollection[T any](cs []Collection[T], opts ...CollectionOption) Collect
 				}
 			}
 			close(synced)
-			log.Infof("%v synced", o.name)
+			log.Info(fmt.Sprintf("%v synced", o.name))
 		}()
 		return newCollection[T](j)
 	}
@@ -454,7 +454,7 @@ func JoinCollection[T any](cs []Collection[T], opts ...CollectionOption) Collect
 			}
 		}
 		close(synced)
-		log.Infof("%v synced", o.name)
+		log.Info(fmt.Sprintf("%v synced", o.name))
 	}()
 
 	// Clean up sub-collection handlers when this collection's stop is closed

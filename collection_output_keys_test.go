@@ -18,8 +18,8 @@ import (
 	"strconv"
 	"testing"
 
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/util/assert"
 )
 
 func TestCollectionOutputKeyTransitions(t *testing.T) {

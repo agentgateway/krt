@@ -20,13 +20,13 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/kclient/clienttest"
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/internal/slices"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/kubetest"
+	"github.com/agentgateway/krt/internal/test/util/assert"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kclient/clienttest"
 )
 
 type SimpleServiceStatus struct {
@@ -37,7 +37,7 @@ type SimpleServiceStatus struct {
 func TestCollectionStatus(t *testing.T) {
 	stop := test.NewStop(t)
 	opts := testOptions(t)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	pods := krt.NewInformer[*corev1.Pod](c, opts.WithName("Pods")...)
 	services := krt.NewInformer[*corev1.Service](c, opts.WithName("Services")...)
 	c.RunAndWait(stop)

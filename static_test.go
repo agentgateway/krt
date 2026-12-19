@@ -17,8 +17,8 @@ package krt_test
 import (
 	"testing"
 
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/test/util/assert"
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/internal/test/util/assert"
 )
 
 func TestStaticCollection(t *testing.T) {

@@ -18,9 +18,9 @@ import (
 	"fmt"
 	"testing"
 
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
+	"github.com/agentgateway/krt/internal/slices"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/util/assert"
 )
 
 func TestProcessor(t *testing.T) {

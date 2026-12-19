@@ -20,9 +20,9 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"io"
+	"maps"
+	"slices"
 	"sync"
-
-	"istio.io/istio/pkg/maps"
 )
 
 // DebugHandler allows attaching a variety of collections to it and then dumping them
@@ -34,7 +34,7 @@ type DebugHandler struct {
 func (p *DebugHandler) MarshalJSON() ([]byte, error) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return json.Marshal(maps.Values(p.debugCollections))
+	return json.Marshal(slices.Collect(maps.Values(p.debugCollections)))
 }
 
 // WriteJSON writes the same JSON array as MarshalJSON to w, but streams it, so the full dump is never held in
@@ -48,7 +48,7 @@ func (p *DebugHandler) WriteJSON(ctx context.Context, w io.Writer, indent string
 	}
 	// Do not hold the lock while dumping; the dumps can be slow on large collections.
 	p.mu.RLock()
-	collections := maps.Values(p.debugCollections)
+	collections := slices.Collect(maps.Values(p.debugCollections))
 	p.mu.RUnlock()
 
 	opts := []jsonv2.Options{json.DefaultOptionsV1()}

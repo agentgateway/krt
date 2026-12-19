@@ -18,9 +18,9 @@ import (
 	"fmt"
 	"testing"
 
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
-	"istio.io/istio/pkg/util/sets"
+	"github.com/agentgateway/krt/internal/sets"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/util/assert"
 )
 
 func TestShrinkingMap(t *testing.T) {

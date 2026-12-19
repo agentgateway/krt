@@ -18,6 +18,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"os"
+	"reflect"
 	"sync"
 	"sync/atomic"
 
@@ -26,21 +29,17 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	apitypes "k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 
-	"istio.io/istio/pilot/pkg/features"
-	istiogvr "istio.io/istio/pkg/config/schema/gvr"
-	"istio.io/istio/pkg/config/schema/kubeclient"
-	types "istio.io/istio/pkg/config/schema/kubetypes"
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/informerfactory"
-	"istio.io/istio/pkg/kube/kubetypes"
-	"istio.io/istio/pkg/log"
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/util/sets"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/features"
+	"github.com/agentgateway/krt/internal/ptr"
+	"github.com/agentgateway/krt/internal/slices"
+	"github.com/agentgateway/krt/kube"
+	"github.com/agentgateway/krt/kube/informerfactory"
+	"github.com/agentgateway/krt/kube/kubetypes"
 )
 
 type fullClient[T controllers.Object] struct {
@@ -107,7 +106,8 @@ func (i internalIndex) Lookup(key string) []any {
 	res, err := i.indexer.ByIndex(i.key, key)
 	if err != nil {
 		// This should only happen if the index key (i.key, not key) does not exist which should be impossible.
-		log.Fatalf("index lookup failed: %v", err)
+		slog.Error(fmt.Sprintf("index lookup failed: %v", err))
+		os.Exit(1)
 	}
 	if i.filter != nil {
 		return slices.FilterInPlace(res, i.filter)
@@ -126,7 +126,7 @@ func (n *informerClient[T]) Index(name string, extract func(o T) []string) RawIn
 			},
 		}); err != nil {
 			// Should only happen on key conflict or on stop
-			log.Warnf("failed to add indexer: %v", err)
+			slog.Warn(fmt.Sprintf("failed to add indexer: %v", err))
 		}
 	}
 	ret := internalIndex{
@@ -138,27 +138,27 @@ func (n *informerClient[T]) Index(name string, extract func(o T) []string) RawIn
 }
 
 func (n *writeClient[T]) Create(object T) (T, error) {
-	api := kubeclient.GetWriteClient[T](n.client, object.GetNamespace())
+	api := kube.GetWriteClient[T](n.client, object.GetNamespace())
 	return api.Create(context.Background(), object, metav1.CreateOptions{})
 }
 
 func (n *writeClient[T]) Update(object T) (T, error) {
-	api := kubeclient.GetWriteClient[T](n.client, object.GetNamespace())
+	api := kube.GetWriteClient[T](n.client, object.GetNamespace())
 	return api.Update(context.Background(), object, metav1.UpdateOptions{})
 }
 
 func (n *writeClient[T]) Patch(name, namespace string, pt apitypes.PatchType, data []byte) (T, error) {
-	api := kubeclient.GetWriteClient[T](n.client, namespace)
+	api := kube.GetWriteClient[T](n.client, namespace)
 	return api.Patch(context.Background(), name, pt, data, metav1.PatchOptions{})
 }
 
 func (n *writeClient[T]) PatchStatus(name, namespace string, pt apitypes.PatchType, data []byte) (T, error) {
-	api := kubeclient.GetWriteClient[T](n.client, namespace)
+	api := kube.GetWriteClient[T](n.client, namespace)
 	return api.Patch(context.Background(), name, pt, data, metav1.PatchOptions{}, "status")
 }
 
 func (n *writeClient[T]) ApplyStatus(name, namespace string, pt apitypes.PatchType, data []byte, fieldManager string) (T, error) {
-	api := kubeclient.GetWriteClient[T](n.client, namespace)
+	api := kube.GetWriteClient[T](n.client, namespace)
 	return api.Patch(context.Background(), name, pt, data, metav1.PatchOptions{
 		Force:        ptr.Of(true),
 		FieldManager: fieldManager,
@@ -166,7 +166,7 @@ func (n *writeClient[T]) ApplyStatus(name, namespace string, pt apitypes.PatchTy
 }
 
 func (n *writeClient[T]) UpdateStatus(object T) (T, error) {
-	api, ok := kubeclient.GetWriteClient[T](n.client, object.GetNamespace()).(kubetypes.WriteStatusAPI[T])
+	api, ok := kube.GetWriteClient[T](n.client, object.GetNamespace()).(kubetypes.WriteStatusAPI[T])
 	if !ok {
 		return ptr.Empty[T](), fmt.Errorf("%T does not support UpdateStatus", object)
 	}
@@ -179,7 +179,7 @@ func (n *writeClient[T]) UpdateStatusNoResponse(object T) error {
 		_, err := n.UpdateStatus(object)
 		return err
 	}
-	gvk := types.MustGVKFromType[T]().Kubernetes()
+	_, gvk := n.client.Registry().ResourceFor(reflect.TypeFor[T]())
 	return updateStatusNoResponse(context.Background(), rc, n.gvr, gvk, object)
 }
 
@@ -228,7 +228,7 @@ func updateStatusNoResponse(
 }
 
 func (n *writeClient[T]) Delete(name, namespace string) error {
-	api := kubeclient.GetWriteClient[T](n.client, namespace)
+	api := kube.GetWriteClient[T](n.client, namespace)
 	return api.Delete(context.Background(), name, metav1.DeleteOptions{})
 }
 
@@ -325,7 +325,8 @@ func (n *informerClient[T]) List(namespace string, selector klabels.Selector) []
 
 	// Should never happen
 	if err != nil && features.EnableUnsafeAssertions {
-		log.Fatalf("lister returned err for %v: %v", namespace, err)
+		slog.Error(fmt.Sprintf("lister returned err for %v: %v", namespace, err))
+		os.Exit(1)
 	}
 	return res
 }
@@ -339,7 +340,8 @@ func (n *informerClient[T]) ListUnfiltered(namespace string, selector klabels.Se
 
 	// Should never happen
 	if err != nil && features.EnableUnsafeAssertions {
-		log.Fatalf("lister returned err for %v: %v", namespace, err)
+		slog.Error(fmt.Sprintf("lister returned err for %v: %v", namespace, err))
+		os.Exit(1)
 	}
 	return res
 }
@@ -362,8 +364,8 @@ func New[T controllers.ComparableObject](c kube.Client) Client[T] {
 // This means there must only be one filter configuration for a given type using the same kube.Client.
 // Use with caution.
 func NewFiltered[T controllers.ComparableObject](c kube.Client, filter Filter) Client[T] {
-	gvr := types.MustToGVR[T](types.MustGVKFromType[T]())
-	inf := kubeclient.GetInformerFiltered[T](c, ToOpts(c, gvr, filter), gvr)
+	gvr, _ := c.Registry().ResourceFor(reflect.TypeFor[T]())
+	inf := kube.GetInformerFiltered[T](c, ToOpts(c, gvr, filter), gvr)
 	return &fullClient[T]{
 		writeClient: writeClient[T]{client: c, gvr: gvr},
 		Informer:    newInformerClient[T](gvr, inf, filter),
@@ -400,20 +402,21 @@ func NewDelayedInformer[T controllers.ComparableObject](
 ) Informer[T] {
 	watcher := c.CrdWatcher()
 	if watcher == nil {
-		log.Fatal("NewDelayedInformer called without a CrdWatcher enabled")
+		slog.Error("NewDelayedInformer called without a CrdWatcher enabled")
+		os.Exit(1)
 	}
 	delay := newDelayedFilter(gvr, watcher)
 	inf := func() informerfactory.StartableInformer {
 		opts := ToOpts(c, gvr, filter)
 		opts.InformerType = informerType
-		return kubeclient.GetInformerFiltered[T](c, opts, gvr)
+		return kube.GetInformerFiltered[T](c, opts, gvr)
 	}
 	return newDelayedInformer[T](gvr, inf, delay, filter)
 }
 
 // NewUntypedInformer returns an untyped client for a given GVR. This is read-only.
 func NewUntypedInformer(c kube.Client, gvr schema.GroupVersionResource, filter Filter) Untyped {
-	inf := kubeclient.GetInformerFilteredFromGVR(c, ToOpts(c, gvr, filter), gvr)
+	inf := kube.GetInformerFilteredFromGVR(c, ToOpts(c, gvr, filter), gvr)
 	return newInformerClient[controllers.Object](gvr, inf, filter)
 }
 
@@ -421,7 +424,7 @@ func NewUntypedInformer(c kube.Client, gvr schema.GroupVersionResource, filter F
 func NewDynamic(c kube.Client, gvr schema.GroupVersionResource, filter Filter) Untyped {
 	opts := ToOpts(c, gvr, filter)
 	opts.InformerType = kubetypes.DynamicInformer
-	inf := kubeclient.GetInformerFilteredFromGVR(c, opts, gvr)
+	inf := kube.GetInformerFilteredFromGVR(c, opts, gvr)
 	return newInformerClient[controllers.Object](gvr, inf, filter)
 }
 
@@ -429,13 +432,13 @@ func NewDynamic(c kube.Client, gvr schema.GroupVersionResource, filter Filter) U
 func NewMetadata(c kube.Client, gvr schema.GroupVersionResource, filter Filter) Informer[*metav1.PartialObjectMetadata] {
 	opts := ToOpts(c, gvr, filter)
 	opts.InformerType = kubetypes.MetadataInformer
-	inf := kubeclient.GetInformerFilteredFromGVR(c, opts, gvr)
+	inf := kube.GetInformerFilteredFromGVR(c, opts, gvr)
 	return newInformerClient[*metav1.PartialObjectMetadata](gvr, inf, filter)
 }
 
 // NewWriteClient is exposed for testing.
 func NewWriteClient[T controllers.ComparableObject](c kube.Client) Writer[T] {
-	gvr := types.MustToGVR[T](types.MustGVKFromType[T]())
+	gvr, _ := c.Registry().ResourceFor(reflect.TypeFor[T]())
 	return &writeClient[T]{client: c, gvr: gvr}
 }
 
@@ -462,15 +465,15 @@ func newDelayedInformer[T controllers.ComparableObject](
 		}
 		applyDynamicFilter(filter, gvr, fc)
 		inf.Start(stop)
-		log.Infof("%v is now ready, building client", gvr.GroupResource())
+		slog.Info(fmt.Sprintf("%v is now ready, building client", gvr.GroupResource()))
 		// Swap out the dummy client with the full one
 		delayedClient.set(fc)
 	})
 	if !readyNow {
-		log.Debugf("%v is not ready now, building delayed client", gvr.GroupResource())
+		slog.Debug(fmt.Sprintf("%v is not ready now, building delayed client", gvr.GroupResource()))
 		return delayedClient
 	}
-	log.Debugf("%v ready now, building client", gvr.GroupResource())
+	slog.Debug(fmt.Sprintf("%v ready now, building client", gvr.GroupResource()))
 	return newInformerClient[T](gvr, getInf(), filter)
 }
 
@@ -492,14 +495,14 @@ func newInformerClient[T controllers.ComparableObject](
 func applyDynamicFilter[T controllers.ComparableObject](filter Filter, gvr schema.GroupVersionResource, ic *informerClient[T]) {
 	if filter.ObjectFilter != nil {
 		ic.filter = filter.ObjectFilter.Filter
-		filter.ObjectFilter.AddHandler(func(added, removed sets.String) {
+		filter.ObjectFilter.AddHandler(func(added, removed sets.Set[string]) {
 			ic.handlerMu.RLock()
 			defer ic.handlerMu.RUnlock()
-			if gvr == istiogvr.Namespace {
+			if gvr == namespaceResource {
 				// Namespace is special; we query all namespaces
 				// Note: other cluster-scoped resources should just not use the filter
 				for _, item := range ic.ListUnfiltered(metav1.NamespaceAll, klabels.Everything()) {
-					if !added.Contains(item.GetName()) {
+					if !added.Has(item.GetName()) {
 						continue
 					}
 					for _, c := range ic.registeredHandlers {
@@ -540,8 +543,8 @@ func keyFunc(name, namespace string) string {
 
 func ToOpts(c kube.Client, gvr schema.GroupVersionResource, filter Filter) kubetypes.InformerOptions {
 	ns := filter.Namespace
-	if !istiogvr.IsClusterScoped(gvr) && ns == "" {
-		ns = features.InformerWatchNamespace
+	if !isClusterScoped(c, gvr) && ns == "" {
+		ns = c.WatchNamespace()
 	}
 	return kubetypes.InformerOptions{
 		LabelSelector:   filter.LabelSelector,
@@ -550,4 +553,12 @@ func ToOpts(c kube.Client, gvr schema.GroupVersionResource, filter Filter) kubet
 		ObjectTransform: filter.ObjectTransform,
 		Cluster:         c.ClusterID(),
 	}
+}
+
+var namespaceResource = schema.GroupVersionResource{Group: "", Version: "v1", Resource: "namespaces"}
+
+// isClusterScoped replaces istio's static gvr.IsClusterScoped with the client's registry.
+// CRDs are always cluster scoped, and are not expected to be registered (the CRD watcher uses a metadata informer).
+func isClusterScoped(c kube.Client, gvr schema.GroupVersionResource) bool {
+	return gvr == crdResource || c.Registry().IsClusterScoped(gvr)
 }

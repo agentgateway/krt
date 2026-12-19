@@ -15,16 +15,16 @@
 package krt
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 
-	"istio.io/istio/pkg/kube/controllers"
-	istiolog "istio.io/istio/pkg/log"
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/queue"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/util/sets"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/ptr"
+	"github.com/agentgateway/krt/internal/sets"
+	"github.com/agentgateway/krt/internal/slices"
 )
 
 type indexedDependencyType uint8
@@ -221,7 +221,7 @@ type manyCollection[I, O any] struct {
 	parent Collection[I]
 
 	// log is a logger for the collection, with additional labels already added to identify it.
-	log *istiolog.Scope
+	log *slog.Logger
 	// This can be acquired with blockNewEvents held, but only with strict ordering (mu inside blockNewEvents)
 	// mu protects all items grouped below(collectionState, dependencyState, indexes).
 	// This is acquired for reads and writes of data.
@@ -240,7 +240,7 @@ type manyCollection[I, O any] struct {
 	augmentation func(a any) any
 	synced       chan struct{}
 	stop         <-chan struct{}
-	queue        queue.Instance
+	queue        *taskQueue
 	metadata     Metadata
 
 	// onPrimaryInputEventHandler is a specialized internal handler that runs synchronously when a primary input changes
@@ -279,7 +279,7 @@ func (c *collectionIndex[I, O]) LookupFiltered(key string, filter func(O) bool) 
 	for k := range keys {
 		v, f := c.parent.collectionState.outputs.data[k]
 		if !f {
-			log.WithLabels("key", k).Errorf("invalid index state, object does not exist")
+			log.Error("invalid index state, object does not exist", "key", k)
 			continue
 		}
 		if filter == nil || filter(v) {
@@ -531,8 +531,8 @@ func (h *manyCollection[I, O]) handleChangedPrimaryInputEvents(items []Event[I],
 		for _, index := range h.indexes {
 			index.update(event, key)
 		}
-		if h.log.DebugEnabled() {
-			h.log.WithLabels("res", key, "type", event.Event).Debugf("handled")
+		if h.log.Enabled(context.Background(), slog.LevelDebug) {
+			h.log.Debug("handled", "res", key, "type", event.Event)
 		}
 		events = append(events, event)
 	}
@@ -569,7 +569,7 @@ func (h *manyCollection[I, O]) handleChangedPrimaryInputEvents(items []Event[I],
 			for oKey := range h.collectionState.mappings.data[iKey].all {
 				oldRes, f := h.collectionState.outputs.data[oKey]
 				if !f {
-					h.log.WithLabels("oKey", oKey).Errorf("invalid event, deletion of non-existent object")
+					h.log.Error("invalid event, deletion of non-existent object", "oKey", oKey)
 					continue
 				}
 				e := Event[O]{
@@ -581,8 +581,8 @@ func (h *manyCollection[I, O]) handleChangedPrimaryInputEvents(items []Event[I],
 				for _, index := range h.indexes {
 					index.delete(oldRes, oKey)
 				}
-				if h.log.DebugEnabled() {
-					h.log.WithLabels("res", oKey).Debugf("handled delete")
+				if h.log.Enabled(context.Background(), slog.LevelDebug) {
+					h.log.Debug("handled delete", "res", oKey)
 				}
 			}
 			h.collectionState.mappings.delete(iKey)
@@ -601,10 +601,10 @@ func (h *manyCollection[I, O]) handleChangedPrimaryInputEvents(items []Event[I],
 				_, alreadyHasAResult := h.collectionState.mappings.data[iKey]
 				nowHasAResult := len(results) > 0
 				if alreadyHasAResult || !nowHasAResult {
-					h.log.WithLabels("iKey", iKey).Debugf("discarding result")
+					h.log.Debug("discarding result", "iKey", iKey)
 					continue
 				}
-				h.log.WithLabels("iKey", iKey).Debugf("would discard result, but it is the first so including it")
+				h.log.Debug("would discard result, but it is the first so including it", "iKey", iKey)
 			}
 			h.dependencyState.update(iKey, ctx.d, recomputeSeq)
 			oldKeys := h.collectionState.mappings.data[iKey]
@@ -619,7 +619,7 @@ func (h *manyCollection[I, O]) handleChangedPrimaryInputEvents(items []Event[I],
 				}
 				newKeys.remove(key)
 				h.collectionState.outputs.delete(key)
-				emit(key, Event[O]{Event: controllers.EventDelete, Old: ptr.Of(oldRes)})
+				emit(key, Event[O]{Event: controllers.EventDelete, Old: new(oldRes)})
 			}
 			for key, newRes := range results {
 				newKeys.insert(key)
@@ -627,10 +627,10 @@ func (h *manyCollection[I, O]) handleChangedPrimaryInputEvents(items []Event[I],
 				if oldExists && Equal(newRes, oldRes) {
 					continue
 				}
-				event := Event[O]{Event: controllers.EventAdd, New: ptr.Of(newRes)}
+				event := Event[O]{Event: controllers.EventAdd, New: new(newRes)}
 				if oldExists {
 					event.Event = controllers.EventUpdate
-					event.Old = ptr.Of(oldRes)
+					event.Old = new(oldRes)
 				}
 				h.collectionState.outputs.set(key, newRes)
 				emit(key, event)
@@ -647,8 +647,8 @@ func (h *manyCollection[I, O]) handleChangedPrimaryInputEvents(items []Event[I],
 	if len(events) == 0 {
 		return
 	}
-	if h.log.DebugEnabled() {
-		h.log.WithLabels("events", len(events)).Debugf("calling handlers")
+	if h.log.Enabled(context.Background(), slog.LevelDebug) {
+		h.log.Debug("calling handlers", "events", len(events))
 	}
 	h.eventHandlers.Distribute(events, !h.HasSynced())
 }
@@ -717,7 +717,7 @@ func newManyCollection[I, O any](
 		transformation: hf,
 		collectionName: opts.name,
 		id:             nextUID(),
-		log:            log.WithLabels("owner", opts.name),
+		log:            log.With("owner", opts.name),
 		parent:         cc,
 		dependencyState: dependencyState[I]{
 			collectionDependencies:       sets.New[collectionUID](),
@@ -744,10 +744,10 @@ func newManyCollection[I, O any](
 	maybeRegisterCollectionForDebugging(h, h.debugger)
 
 	// Create our queue. When it syncs (that is, all items that were present when Run() was called), we mark ourselves as synced.
-	h.queue = queue.NewWithSync(func() {
+	h.queue = newTaskQueue(func() {
 		close(h.synced)
-		h.log.Infof("%v synced (uid %v)", h.name(), h.uid())
-	}, h.collectionName)
+		h.log.Info(fmt.Sprintf("%v synced (uid %v)", h.name(), h.uid()))
+	})
 
 	// Finally, async wait for the primary to be synced. Once it has, we know it has enqueued the initial state.
 	// After this, we can run our queue.
@@ -770,9 +770,8 @@ func (h *manyCollection[I, O]) runQueue() {
 			h.onPrimaryInputEventHandler(o)
 		}
 		seq := h.seq.Add(1)
-		h.queue.Push(func() error {
+		h.queue.push(func() {
 			h.onPrimaryInputEvent(o, seq)
-			return nil
 		})
 	}, true)
 	// Wait for everything initial state to be enqueued
@@ -793,7 +792,7 @@ func (h *manyCollection[I, O]) runQueue() {
 	}()
 
 	setProfilerLabels(h.collectionName)
-	h.queue.Run(h.stop)
+	h.queue.run(h.stop)
 }
 
 // Handler is called when a dependency changes. We will take as inputs the item that changed.
@@ -804,7 +803,9 @@ func (h *manyCollection[I, O]) onSecondaryDependencyEvent(sourceCollection colle
 	// A secondary dependency changed...
 	// Got an event. Now we need to find out who depends on it..
 	changedInputKeys := h.dependencyState.changedInputKeys(sourceCollection, events)
-	h.log.Debugf("event size %v, impacts %v objects", len(events), changedInputKeys.UnsortedList())
+	if h.log.Enabled(context.Background(), slog.LevelDebug) {
+		h.log.Debug(fmt.Sprintf("event size %v, impacts %v objects", len(events), changedInputKeys.UnsortedList()))
+	}
 
 	toRun := make([]Event[I], 0, len(changedInputKeys))
 	// Now we have the set of input keys that changed. We need to recompute all of these.
@@ -814,17 +815,17 @@ func (h *manyCollection[I, O]) onSecondaryDependencyEvent(sourceCollection colle
 		iObj := h.parent.GetKey(string(i))
 		if iObj == nil {
 			// Object no longer found means it has been deleted.
-			h.log.Debugf("parent deletion %v", i)
+			h.log.Debug(fmt.Sprintf("parent deletion %v", i))
 			for oKey := range h.collectionState.mappings.data[i].all {
 				_, f := h.collectionState.outputs.data[oKey]
 				if !f {
 					// Typically happens when O has multiple parents
-					log.WithLabels("iKey", i, "oKey", oKey).Errorf("BUG, inconsistent")
+					log.Error("BUG, inconsistent", "iKey", i, "oKey", oKey)
 					continue
 				}
 				e := Event[I]{
 					Event: controllers.EventDelete,
-					Old:   ptr.Of(h.collectionState.inputs.data[i]),
+					Old:   new(h.collectionState.inputs.data[i]),
 				}
 				toRun = append(toRun, e)
 			}
@@ -958,15 +959,14 @@ func (i *collectionDependencyTracker[I, O]) registerDependency(
 	i.mu.Unlock()
 	// For any new collections we depend on, start watching them if its the first time we have watched them.
 	if !existed {
-		i.log.WithLabels("collection", d.collectionName).Debugf("register new dependency")
+		i.log.Debug("register new dependency", "collection", d.collectionName)
 		if !syncer.WaitUntilSynced(i.stop) {
 			return
 		}
 		h := register(func(o []Event[any]) {
 			seq := i.seq.Add(1)
-			i.queue.Push(func() error {
+			i.queue.push(func() {
 				i.onSecondaryDependencyEvent(d.id, o, seq)
-				return nil
 			})
 		})
 		i.mu.Lock()

@@ -17,7 +17,7 @@ package krt
 import (
 	"testing"
 
-	"istio.io/istio/tests/util/leak"
+	"github.com/agentgateway/krt/internal/test/leak"
 )
 
 func TestMain(m *testing.M) {

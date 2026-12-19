@@ -21,11 +21,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/watch"
 
-	"istio.io/istio/pkg/cluster"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/util/sets"
+	"github.com/agentgateway/krt/internal/slices"
 )
 
 type InformerOptions struct {
@@ -36,7 +35,7 @@ type InformerOptions struct {
 	// Namespace to watch.
 	Namespace string
 	// Cluster name for watch error handlers
-	Cluster cluster.ID
+	Cluster string
 	// ObjectTransform allows arbitrarily modifying objects stored in the underlying cache.
 	// If unset, a default transform is provided to remove ManagedFields (high cost, low value)
 	ObjectTransform func(obj any) (any, error)
@@ -56,7 +55,7 @@ type DynamicObjectFilter interface {
 	// Filter returns true if the input object or namespace string resides in a namespace selected for discovery
 	Filter(obj any) bool
 	// AddHandler registers a handler on namespace, which will be triggered when namespace selected or deselected.
-	AddHandler(func(selected, deselected sets.String))
+	AddHandler(func(selected, deselected sets.Set[string]))
 }
 
 type staticFilter struct {
@@ -67,7 +66,7 @@ func (s staticFilter) Filter(obj any) bool {
 	return s.f(obj)
 }
 
-func (s staticFilter) AddHandler(func(selected, deselected sets.String)) {
+func (s staticFilter) AddHandler(func(selected, deselected sets.Set[string])) {
 	// Do nothing
 }
 
@@ -118,7 +117,7 @@ func (f composedFilter) Filter(obj any) bool {
 	return true
 }
 
-func (f composedFilter) AddHandler(fn func(selected, deselected sets.String)) {
+func (f composedFilter) AddHandler(fn func(selected, deselected sets.Set[string])) {
 	if f.filter != nil {
 		f.filter.AddHandler(fn)
 	}

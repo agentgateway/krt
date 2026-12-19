@@ -15,15 +15,14 @@
 package controllers
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"go.uber.org/atomic"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/workqueue"
-
-	"istio.io/istio/pkg/config"
-	istiolog "istio.io/istio/pkg/log"
 )
 
 type ReconcilerFn func(key types.NamespacedName) error
@@ -37,7 +36,7 @@ type Queue struct {
 	maxAttempts int
 	workFn      func(key any) error
 	closed      chan struct{}
-	log         *istiolog.Scope
+	log         *slog.Logger
 }
 
 // WithName sets a name for the queue. This is used for logging
@@ -100,7 +99,7 @@ func NewQueue(name string, options ...func(*Queue)) Queue {
 			},
 		)
 	}
-	q.log = log.WithLabels("controller", q.name)
+	q.log = log.With("controller", q.name)
 	return q
 }
 
@@ -111,20 +110,20 @@ func (q Queue) Add(item any) {
 
 // AddObject takes an Object and adds the types.NamespacedName associated.
 func (q Queue) AddObject(obj Object) {
-	q.queue.Add(config.NamespacedName(obj))
+	q.queue.Add(types.NamespacedName{Namespace: obj.GetNamespace(), Name: obj.GetName()})
 }
 
 // ShutDownEarly shuts down the queue *before* it has been Run.
 // Creating a queue without running it causes a leak, so this must be called on any queue that is closed without
 func (q Queue) ShutDownEarly() {
-	q.log.Infof("shutdown early")
+	q.log.Info("shutdown early")
 	q.queue.ShutDown()
 }
 
 // Run the queue. This is synchronous, so should typically be called in a goroutine.
 func (q Queue) Run(stop <-chan struct{}) {
 	defer q.queue.ShutDown()
-	q.log.Infof("starting")
+	q.log.Info("starting")
 	q.queue.Add(defaultSyncSignal)
 	go func() {
 		// Process updates until we return false, which indicates the queue is terminated
@@ -136,7 +135,7 @@ func (q Queue) Run(stop <-chan struct{}) {
 	case <-stop:
 	case <-q.closed:
 	}
-	q.log.Infof("stopped")
+	q.log.Info("stopped")
 }
 
 // syncSignal defines a dummy signal that is enqueued when .Run() is called. This allows us to detect
@@ -169,12 +168,14 @@ func (q Queue) processNextItem() bool {
 
 	// We got the sync signal. This is not a real event, so we exit early after signaling we are synced
 	if key == defaultSyncSignal {
-		q.log.Debugf("synced")
+		q.log.Debug("synced")
 		q.initialSync.Store(true)
 		return true
 	}
 
-	q.log.Debugf("handling update: %v", formatKey(key))
+	if q.log.Enabled(context.Background(), slog.LevelDebug) {
+		q.log.Debug("handling update", "key", formatKey(key))
+	}
 
 	// 'Done marks item as done processing' - should be called at the end of all processing
 	defer q.queue.Done(key)
@@ -183,12 +184,12 @@ func (q Queue) processNextItem() bool {
 	if err != nil {
 		retryCount := q.queue.NumRequeues(key) + 1
 		if retryCount < q.maxAttempts {
-			q.log.Errorf("error handling %v, retrying (retry count: %d): %v", formatKey(key), retryCount, err)
+			q.log.Error("error handling, retrying", "key", formatKey(key), "retry", retryCount, "error", err)
 			q.queue.AddRateLimited(key)
 			// Return early, so we do not call Forget(), allowing the rate limiting to backoff
 			return true
 		}
-		q.log.Errorf("error handling %v, and retry budget exceeded: %v", formatKey(key), err)
+		q.log.Error("error handling, and retry budget exceeded", "key", formatKey(key), "error", err)
 	}
 	// 'Forget indicates that an item is finished being retried.' - should be called whenever we do not want to backoff on this key.
 	q.queue.Forget(key)

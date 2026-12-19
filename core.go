@@ -16,13 +16,13 @@ package krt
 
 import (
 	"cmp"
+	"log/slog"
 
-	"istio.io/istio/pkg/kube/controllers"
-	istiolog "istio.io/istio/pkg/log"
-	"istio.io/istio/pkg/slices"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/slices"
 )
 
-var log = istiolog.RegisterScope("krt", "")
+var log = slog.With("component", "krt")
 
 type Metadata map[string]any
 

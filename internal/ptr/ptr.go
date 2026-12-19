@@ -18,6 +18,16 @@ import (
 	"fmt"
 )
 
+func Empty[T any]() T {
+	var empty T
+	return empty
+}
+
+func TypeName[T any]() string {
+	var empty T
+	return fmt.Sprintf("%T", empty)
+}
+
 // Of returns a pointer to the input. In most cases, callers should just do &t. However, in some cases
 // Go cannot take a pointer. For example, `ptr.Of(f())`.
 func Of[T any](t T) *T {
@@ -31,59 +41,4 @@ func OrEmpty[T any](t *T) T {
 	}
 	var empty T
 	return empty
-}
-
-// OrDefault returns *t if its non-nil, or else def.
-func OrDefault[T any](t *T, def T) T {
-	if t != nil {
-		return *t
-	}
-	return def
-}
-
-// NonEmptyOrDefault returns t if its non-empty, or else def.
-func NonEmptyOrDefault[T comparable](t T, def T) T {
-	var empty T
-	if t != empty {
-		return t
-	}
-	return def
-}
-
-// Empty returns an empty T type
-func Empty[T any]() T {
-	var empty T
-	return empty
-}
-
-// ToList returns an empty list if t is nil, or a list with a single element
-func ToList[T any](t *T) []T {
-	if t == nil {
-		return nil
-	}
-	return []T{*t}
-}
-
-// TypeName returns the name of the type
-func TypeName[T any]() string {
-	var empty T
-	return fmt.Sprintf("%T", empty)
-}
-
-// Flatten converts a double pointer to a single pointer by referencing if its non-nil
-func Flatten[T any](t **T) *T {
-	if t == nil {
-		return nil
-	}
-	return *t
-}
-
-func Equal[T comparable](a, b *T) bool {
-	if (a == nil) != (b == nil) {
-		return false
-	}
-	if a == nil {
-		return true
-	}
-	return *a == *b
 }

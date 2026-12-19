@@ -17,23 +17,20 @@ package controllers
 import (
 	"cmp"
 	"fmt"
+	"log/slog"
 
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
 
-	"istio.io/istio/pkg/config"
-	"istio.io/istio/pkg/config/schema/gvk"
-	istiolog "istio.io/istio/pkg/log"
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/slices"
+	"github.com/agentgateway/krt/internal/ptr"
+	"github.com/agentgateway/krt/internal/slices"
 )
 
-var log = istiolog.RegisterScope("controllers", "common controller logic")
+var log = slog.With("component", "controllers")
 
 // Object is a union of runtime + meta objects. Essentially every k8s object meets this interface.
 // and certainly all that we care about.
@@ -54,51 +51,13 @@ func IsNil[O comparable](o O) bool {
 	return o == t
 }
 
-// UnstructuredToGVR extracts the GVR of an unstructured resource. This is useful when using dynamic
-// clients.
-func UnstructuredToGVR(u unstructured.Unstructured) (schema.GroupVersionResource, error) {
-	res := schema.GroupVersionResource{}
-	gv, err := schema.ParseGroupVersion(u.GetAPIVersion())
-	if err != nil {
-		return res, err
-	}
-
-	gk := config.GroupVersionKind{
-		Group:   gv.Group,
-		Version: gv.Version,
-		Kind:    u.GetKind(),
-	}
-	found, ok := gvk.ToGVR(gk)
-	if !ok {
-		return res, fmt.Errorf("unknown gvk: %v", gk)
-	}
-	return found, nil
-}
-
-// ObjectToGVR extracts the GVR of an unstructured resource. This is useful when using dynamic
-// clients.
-func ObjectToGVR(u Object) (schema.GroupVersionResource, error) {
-	g := u.GetObjectKind().GroupVersionKind()
-
-	gk := config.GroupVersionKind{
-		Group:   g.Group,
-		Version: g.Version,
-		Kind:    g.Kind,
-	}
-	found, ok := gvk.ToGVR(gk)
-	if !ok {
-		return schema.GroupVersionResource{}, fmt.Errorf("unknown gvk: %v", gk)
-	}
-	return found, nil
-}
-
 // EnqueueForParentHandler returns a handler that will enqueue the parent (by ownerRef) resource
-func EnqueueForParentHandler(q Queue, kind config.GroupVersionKind) func(obj Object) {
+func EnqueueForParentHandler(q Queue, kind schema.GroupVersionKind) func(obj Object) {
 	handler := func(obj Object) {
 		for _, ref := range obj.GetOwnerReferences() {
 			refGV, err := schema.ParseGroupVersion(ref.APIVersion)
 			if err != nil {
-				log.Errorf("could not parse OwnerReference api version %q: %v", ref.APIVersion, err)
+				log.Error(fmt.Sprintf("could not parse OwnerReference api version %q: %v", ref.APIVersion, err))
 				continue
 			}
 			if refGV.Group == kind.Group && ref.Kind == kind.Kind {
@@ -283,12 +242,12 @@ func Extract[T Object](obj any) T {
 	if !ok {
 		tombstone, ok := obj.(cache.DeletedFinalStateUnknown)
 		if !ok {
-			log.Errorf("couldn't get object from tombstone: (%T vs %T) %+v", obj, ptr.Empty[T](), obj)
+			log.Error(fmt.Sprintf("couldn't get object from tombstone: (%T vs %T) %+v", obj, ptr.Empty[T](), obj))
 			return empty
 		}
 		o, ok = tombstone.Obj.(T)
 		if !ok {
-			log.Errorf("tombstone contained object that is not an object (key:%v, obj:%T)", tombstone.Key, tombstone.Obj)
+			log.Error(fmt.Sprintf("tombstone contained object that is not an object (key:%v, obj:%T)", tombstone.Key, tombstone.Obj))
 			return empty
 		}
 	}

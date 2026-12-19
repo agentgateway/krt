@@ -20,18 +20,17 @@ import (
 
 	"go.uber.org/atomic"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	istio "istio.io/api/networking/v1alpha3"
-	istioclient "istio.io/client-go/pkg/apis/networking/v1"
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/kclient/clienttest"
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/slices"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/kubetest"
+	"github.com/agentgateway/krt/internal/test/util/assert"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kclient/clienttest"
 )
 
 // NamedValue has the same resource name (from Named) but different values
@@ -175,14 +174,14 @@ func testJoinRegisterBatch(t *testing.T, eventsAfterCollection bool, options ...
 func TestCollectionJoin(t *testing.T) {
 	stop := test.NewStop(t)
 	opts := testOptions(t)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	pods := krt.NewInformer[*corev1.Pod](c, opts.WithName("Pods")...)
 	services := krt.NewInformer[*corev1.Service](c, opts.WithName("Services")...)
-	serviceEntries := krt.NewInformer[*istioclient.ServiceEntry](c, opts.WithName("ServiceEntrys")...)
+	serviceEntries := krt.NewInformer[*networkingv1.NetworkPolicy](c, opts.WithName("ServiceEntrys")...)
 	c.RunAndWait(stop)
 	pc := clienttest.Wrap(t, kclient.New[*corev1.Pod](c))
 	sc := clienttest.Wrap(t, kclient.New[*corev1.Service](c))
-	sec := clienttest.Wrap(t, kclient.New[*istioclient.ServiceEntry](c))
+	sec := clienttest.Wrap(t, kclient.New[*networkingv1.NetworkPolicy](c))
 	SimplePods := SimplePodCollection(pods, opts)
 	ExtraSimplePods := krt.NewStatic(&SimplePod{
 		Named:   Named{"namespace", "name-static"},
@@ -260,12 +259,12 @@ func TestCollectionJoin(t *testing.T) {
 		{pod2.Name, svc.Name, pod2.Namespace, pod2.Status.PodIP},
 	})
 
-	se := &istioclient.ServiceEntry{
+	se := &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "svc-entry",
 			Namespace: "namespace",
 		},
-		Spec: istio.ServiceEntry{WorkloadSelector: &istio.WorkloadSelector{Labels: map[string]string{"app": "foo"}}},
+		Spec: networkingv1.NetworkPolicySpec{PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{"app": "foo"}}},
 	}
 	sec.Create(se)
 	assert.EventuallyEqual(t, fetch, []SimpleEndpoint{
@@ -279,7 +278,7 @@ func TestCollectionJoin(t *testing.T) {
 func TestCollectionJoinSync(t *testing.T) {
 	stop := test.NewStop(t)
 	opts := testOptions(t)
-	c := kube.NewFakeClient(&corev1.Pod{
+	c := kubetest.NewFakeClient(&corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "name",
 			Namespace: "namespace",

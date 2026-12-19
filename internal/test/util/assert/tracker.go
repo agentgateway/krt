@@ -19,9 +19,9 @@ import (
 	"sync"
 	"time"
 
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/retry"
+	"github.com/agentgateway/krt/internal/ptr"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/util/retry"
 )
 
 type Tracker[T comparable] struct {

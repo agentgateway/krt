@@ -18,7 +18,7 @@ import (
 	"context"
 	"runtime/pprof"
 
-	"istio.io/istio/pkg/slices"
+	"github.com/agentgateway/krt/internal/slices"
 )
 
 // BatchedEventFilter allows an event handler to have alternative event suppression mechanics to filter out unnecessary events.

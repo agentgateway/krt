@@ -20,11 +20,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/kclient/clienttest"
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/test/util/assert"
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/internal/test/kubetest"
+	"github.com/agentgateway/krt/internal/test/util/assert"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kclient/clienttest"
 )
 
 func TestMapCollection(t *testing.T) {
@@ -39,7 +39,7 @@ func TestMapCollection(t *testing.T) {
 				mapOpts = append(mapOpts, krt.WithMapDiscardEqual())
 			}
 			opts := testOptions(t)
-			c1 := kube.NewFakeClient()
+			c1 := kubetest.NewFakeClient()
 			kpc1 := kclient.New[*corev1.Pod](c1)
 			pc1 := clienttest.Wrap(t, kpc1)
 			pods := krt.WrapClient[*corev1.Pod](kpc1, opts.WithName("Pods1")...)
@@ -94,7 +94,7 @@ func TestMapCollection(t *testing.T) {
 
 func TestMapCollectionWithIndex(t *testing.T) {
 	opts := testOptions(t)
-	c1 := kube.NewFakeClient()
+	c1 := kubetest.NewFakeClient()
 	kpc1 := kclient.New[*corev1.Pod](c1)
 	pc1 := clienttest.Wrap(t, kpc1)
 	pods := krt.WrapClient[*corev1.Pod](kpc1, opts.WithName("Pods1")...)
@@ -222,7 +222,7 @@ func TestMapCollectionMetadata(t *testing.T) {
 	for _, tt := range tc {
 		t.Run(tt.name, func(t *testing.T) {
 			opts := testOptions(t)
-			c := kube.NewFakeClient()
+			c := kubetest.NewFakeClient()
 			var parentOptions []krt.CollectionOption
 			if tt.useParentMetadata {
 				parentOptions = append(parentOptions, krt.WithMetadata(tt.metadata))
@@ -248,69 +248,4 @@ func TestMapCollectionMetadata(t *testing.T) {
 			c.RunAndWait(opts.Stop())
 		})
 	}
-}
-
-func TestNestedMapCollection(t *testing.T) {
-	opts := testOptions(t)
-	c := kube.NewFakeClient()
-
-	pods := krt.NewInformer[*corev1.Pod](c, opts.WithName("Pods")...)
-	simplePods := krt.MapCollection(pods, func(p *corev1.Pod) SimplePod {
-		return SimplePod{
-			Named: Named{
-				Name:      p.Name,
-				Namespace: p.Namespace,
-			},
-			Labeled: Labeled{
-				Labels: p.Labels,
-			},
-			IP: p.Status.PodIP,
-		}
-	})
-	MultiPods := krt.NewMutableCollection(
-		nil,
-		[]krt.Collection[SimplePod]{simplePods},
-		opts.WithName("MultiPods")...,
-	)
-	AllPods := krt.NestedJoinWithMergeCollection(
-		MultiPods.AsCollection(),
-		func(ts []SimplePod) *SimplePod {
-			return &ts[0]
-		},
-		opts.WithName("AllPods")...,
-	)
-	c.RunAndWait(opts.Stop())
-	assert.EventuallyEqual(t, func() bool {
-		return AllPods.WaitUntilSynced(opts.Stop())
-	}, true)
-
-	SimplePods := krt.MapCollection(AllPods, func(p SimplePod) SimpleSizedPod {
-		return SimpleSizedPod{
-			SimplePod: p,
-			Size:      "50",
-		}
-	}, opts.WithName("SimplePods")...)
-
-	tt := assert.NewTracker[string](t)
-	SimplePods.Register(TrackerHandler[SimpleSizedPod](tt))
-
-	c2 := kube.NewFakeClient()
-	pods2 := krt.NewInformer[*corev1.Pod](c2, opts.WithName("Pods2")...)
-	simplePods2 := krt.MapCollection(pods2, func(p *corev1.Pod) SimplePod {
-		return SimplePod{
-			Named: Named{
-				Name:      p.Name,
-				Namespace: p.Namespace,
-			},
-			Labeled: Labeled{
-				Labels: p.Labels,
-			},
-			IP: p.Status.PodIP,
-		}
-	}, opts.WithName("SimplePods2")...)
-	c2.RunAndWait(opts.Stop())
-	MultiPods.UpdateObject(simplePods2)
-	tt.Empty() // Shouldn't be any events since no pods were added
-	MultiPods.DeleteObject(krt.GetKey(pods2))
-	tt.Empty() // Shouldn't be any events since no pods were added
 }

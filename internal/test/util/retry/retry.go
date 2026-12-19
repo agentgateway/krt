@@ -17,13 +17,13 @@ package retry
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
-	"istio.io/istio/pkg/log"
-	"istio.io/istio/pkg/test"
+	"github.com/agentgateway/krt/internal/test"
 )
 
-var scope = log.RegisterScope("retry", "logs for retries")
+var scope = slog.With("component", "retry")
 
 const (
 	// DefaultTimeout the default timeout for the entire retry operation
@@ -199,7 +199,7 @@ func UntilComplete(fn RetriableFunc, options ...Option) (any, error) {
 		}
 		successes = 0
 		if err != nil {
-			scope.Debugf("encountered an error on attempt %d: %v", attempts, err)
+			scope.Debug("encountered an error", "attempt", attempts, "error", err)
 			lasterr = err
 		}
 

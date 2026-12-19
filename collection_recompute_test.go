@@ -19,8 +19,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/util/assert"
 )
 
 type routeCount struct {
@@ -68,9 +68,8 @@ func TestCollectionSkipsObservedEvents(t *testing.T) {
 	close(release)
 
 	drained := make(chan struct{})
-	h.queue.Push(func() error {
+	h.queue.push(func() {
 		close(drained)
-		return nil
 	})
 	<-drained
 	assert.Equal(t, counts.GetKey("ns/gw").Routes, n)

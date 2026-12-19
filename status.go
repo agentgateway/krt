@@ -17,8 +17,8 @@ package krt
 import (
 	"fmt"
 
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/ptr"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/ptr"
 )
 
 // NewStatusManyCollection builds a ManyCollection that outputs an additional *status* message about the original input.

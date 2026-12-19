@@ -21,10 +21,6 @@ import (
 	"go.uber.org/atomic"
 	"google.golang.org/protobuf/proto"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
-	"istio.io/api/type/v1beta1"
-	"istio.io/istio/pkg/config"
-	"istio.io/istio/pkg/ptr"
 )
 
 // registerHandlerAsBatched is a helper to register the provided handler as a batched handler. This allows collections to
@@ -45,10 +41,10 @@ func castEvent[I, O any](o Event[I]) Event[O] {
 		Event: o.Event,
 	}
 	if o.Old != nil {
-		e.Old = ptr.Of(any(*o.Old).(O))
+		e.Old = new(any(*o.Old).(O))
 	}
 	if o.New != nil {
-		e.New = ptr.Of(any(*o.New).(O))
+		e.New = new(any(*o.New).(O))
 	}
 	return e
 }
@@ -70,9 +66,9 @@ func buildCollectionOptions(opts ...CollectionOption) collectionOptions {
 		// 	panic("collection " + c.name + " created with no stop channel provided; will likely cause goroutine leaks")
 		// }
 		if len(opts) > 0 {
-			log.Debugf("collection %s did not have a stop channel in opts, creating a default which may cause goroutines to leak", c.name)
+			log.Debug(fmt.Sprintf("collection %s did not have a stop channel in opts, creating a default which may cause goroutines to leak", c.name))
 		} else {
-			log.Debugf("collection was created with no opts, creating a default stop channel which may cause goroutines to leak")
+			log.Debug("collection was created with no opts, creating a default stop channel which may cause goroutines to leak")
 		}
 		c.stop = make(chan struct{})
 	}
@@ -136,10 +132,6 @@ func getLabels(a any) map[string]string {
 	if ok {
 		return ak.GetLabels()
 	}
-	ac, ok := a.(config.Config)
-	if ok {
-		return ac.Labels
-	}
 	panic(fmt.Sprintf("No Labels, got %T", a))
 }
 
@@ -167,7 +159,7 @@ func getLabelSelector(a any) map[string]string {
 	}
 
 	switch s := labelsField.Interface().(type) {
-	case *v1beta1.WorkloadSelector:
+	case interface{ GetMatchLabels() map[string]string }:
 		return s.GetMatchLabels()
 	case map[string]string:
 		return s

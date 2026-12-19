@@ -17,11 +17,10 @@ package test
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"runtime"
 	"sync"
-
-	"istio.io/istio/pkg/log"
 )
 
 var _ Failer = &errorWrapper{}
@@ -126,11 +125,11 @@ func (e *errorWrapper) Cleanup(f func()) {
 }
 
 func (e *errorWrapper) Log(args ...any) {
-	log.Info(fmt.Sprint(args...))
+	slog.Info(fmt.Sprint(args...))
 }
 
 func (e *errorWrapper) Logf(format string, args ...any) {
-	log.Infof(format, args...)
+	slog.Info(fmt.Sprintf(format, args...))
 }
 
 func (e *errorWrapper) TempDir() string {

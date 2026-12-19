@@ -17,8 +17,8 @@ package krt
 import (
 	"fmt"
 
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/slices"
+	"github.com/agentgateway/krt/internal/ptr"
+	"github.com/agentgateway/krt/internal/slices"
 )
 
 // MapCollection is just a light facade on top of another collection
@@ -79,7 +79,7 @@ func (m *mapCollection[T, U]) GetKey(k string) *U {
 		if EnableAssertions {
 			assertKeyMatch(*obj, m.mapFunc(*obj), m.collectionName)
 		}
-		return ptr.Of(m.mapFunc(*obj))
+		return new(m.mapFunc(*obj))
 	}
 	return nil
 }
@@ -125,10 +125,10 @@ func (m *mapCollection[T, U]) RegisterBatch(handler func([]Event[U]), runExistin
 				Event: o.Event,
 			}
 			if o.Old != nil {
-				e.Old = ptr.Of(m.mapFunc(*o.Old))
+				e.Old = new(m.mapFunc(*o.Old))
 			}
 			if o.New != nil {
-				e.New = ptr.Of(m.mapFunc(*o.New))
+				e.New = new(m.mapFunc(*o.New))
 			}
 			if m.discardEqual && e.Old != nil && e.New != nil && Equal(*e.Old, *e.New) {
 				continue

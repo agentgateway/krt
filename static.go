@@ -18,9 +18,9 @@ import (
 	"fmt"
 	"sync"
 
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/slices"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/ptr"
+	"github.com/agentgateway/krt/internal/slices"
 )
 
 type StaticCollection[T any] struct {
@@ -302,7 +302,7 @@ func (s *staticListIndex[T]) LookupFiltered(key string, filter func(T) bool) []T
 	for k := range keys {
 		v, f := s.parent.vals.data[k]
 		if !f {
-			log.WithLabels("key", k).Errorf("invalid index state, object does not exist")
+			log.Error("invalid index state, object does not exist", "key", k)
 			continue
 		}
 		if filter == nil || filter(v) {

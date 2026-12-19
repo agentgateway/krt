@@ -15,17 +15,18 @@ package krt_test
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/maps"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/test/util/assert"
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/internal/slices"
+	"github.com/agentgateway/krt/internal/test/kubetest"
+	"github.com/agentgateway/krt/internal/test/util/assert"
+	"github.com/agentgateway/krt/kube"
 )
 
 func TestJoinWithMergeSimpleCollection(t *testing.T) {
@@ -44,7 +45,7 @@ func TestJoinWithMergeSimpleCollection(t *testing.T) {
 		},
 	}
 
-	c := kube.NewFakeClient(svc)
+	c := kubetest.NewFakeClient(svc)
 	services1 := krt.NewInformer[*corev1.Service](c, opts.WithName("Services")...)
 	SimpleServices := krt.NewCollection(services1, func(ctx krt.HandlerContext, o *corev1.Service) *SimpleService {
 		return &SimpleService{
@@ -71,7 +72,7 @@ func TestJoinWithMergeSimpleCollection(t *testing.T) {
 						continue
 					}
 					// SimpleService values always take precedence
-					newSelector := maps.MergeCopy(t.Selector, simpleService.Selector)
+					newSelector := mergeCopy(t.Selector, simpleService.Selector)
 					simpleService.Selector = newSelector
 				}
 
@@ -121,7 +122,7 @@ func TestJoinWithMergeSimpleCollection(t *testing.T) {
 		},
 	}
 
-	c2 := kube.NewFakeClient(svc2)
+	c2 := kubetest.NewFakeClient(svc2)
 	services2 := krt.NewInformer[*corev1.Service](c2, opts.WithName("Services")...)
 	SimpleServices2 := krt.NewCollection(services2, func(ctx krt.HandlerContext, o *corev1.Service) *SimpleService {
 		return &SimpleService{
@@ -165,7 +166,7 @@ func TestJoinWithMergeAndIndexSimpleCollection(t *testing.T) {
 		},
 	}
 
-	c := kube.NewFakeClient(svc)
+	c := kubetest.NewFakeClient(svc)
 	services1 := krt.NewInformer[*corev1.Service](c, opts.WithName("Services")...)
 	SimpleServices := krt.NewCollection(services1, func(ctx krt.HandlerContext, o *corev1.Service) *SimpleService {
 		return &SimpleService{
@@ -194,7 +195,7 @@ func TestJoinWithMergeAndIndexSimpleCollection(t *testing.T) {
 						continue
 					}
 					// SimpleService values always take precedence
-					newSelector := maps.MergeCopy(t.Selector, simpleService.Selector)
+					newSelector := mergeCopy(t.Selector, simpleService.Selector)
 					simpleService.Selector = newSelector
 				}
 
@@ -268,7 +269,7 @@ func TestJoinWithMergeAndIndexSimpleCollection(t *testing.T) {
 		},
 	}
 
-	c2 := kube.NewFakeClient(svc2, svcDup)
+	c2 := kubetest.NewFakeClient(svc2, svcDup)
 	services2 := krt.NewInformer[*corev1.Service](c2, opts.WithName("Services")...)
 	SimpleServices2 := krt.NewCollection(services2, func(ctx krt.HandlerContext, o *corev1.Service) *SimpleService {
 		return &SimpleService{
@@ -307,7 +308,7 @@ func TestJoinWithMergeAndIndexSimpleCollection(t *testing.T) {
 
 	tt.WaitOrdered("add/namespace")
 
-	c.Kube().CoreV1().Services("namespace").Create(context.Background(), &corev1.Service{
+	kube.GetWriteClient[*corev1.Service](c, "namespace").Create(context.Background(), &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "svc3",
 			Namespace: "namespace",
@@ -325,4 +326,12 @@ func TestJoinWithMergeAndIndexSimpleCollection(t *testing.T) {
 	})
 
 	tt.WaitOrdered("update/namespace")
+}
+
+// mergeCopy is istio's maps.MergeCopy.
+func mergeCopy[M1 ~map[K]V, M2 ~map[K]V, K comparable, V any](base M1, override M2) M1 {
+	dst := make(M1, len(base)+len(override))
+	maps.Copy(dst, base)
+	maps.Copy(dst, override)
+	return dst
 }

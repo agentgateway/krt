@@ -16,57 +16,14 @@ package krt
 
 import (
 	"fmt"
-	"reflect"
 	"strconv"
-	"strings"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	acmetav1 "k8s.io/client-go/applyconfigurations/meta/v1"
 	"k8s.io/client-go/tools/cache"
 
-	"istio.io/istio/pkg/cluster"
-	"istio.io/istio/pkg/config"
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/ptr"
+	"github.com/agentgateway/krt/controllers"
 )
-
-type ObjectWithCluster[T any] struct {
-	ClusterID cluster.ID
-	Object    *T
-}
-
-// Don't include the cluster in the key so that mapped collections aren't affected.
-// This is really just a performance optimization so we don't have to coppy the inner
-// object by doing NewCollection.
-func (o ObjectWithCluster[T]) ResourceName() string {
-	if o.Object == nil {
-		return ""
-	}
-	if rn, ok := any(o.Object).(ResourceNamer); ok {
-		return rn.ResourceName()
-	}
-	return GetKey(*o.Object)
-}
-
-func (o *ObjectWithCluster[T]) Equals(o2 *ObjectWithCluster[T]) bool {
-	if o.ClusterID != o2.ClusterID {
-		return false
-	}
-
-	if o.Object == nil && o2.Object == nil {
-		return true
-	}
-
-	if (o.Object == nil && o2.Object != nil) || (o.Object != nil && o2.Object == nil) {
-		return false
-	}
-
-	a := *o.Object
-	b := *o2.Object
-	return Equal(a, b)
-}
 
 func getTypedKey[O any](a O) Key[O] {
 	return Key[O](GetKey(a))
@@ -83,14 +40,6 @@ func GetKey[O any](a O) string {
 	if ok {
 		k, _ := cache.MetaNamespaceKeyFunc(ao)
 		return k
-	}
-	ac, ok := any(a).(config.Config)
-	if ok {
-		return keyFunc(ac.Name, ac.Namespace)
-	}
-	acp, ok := any(a).(*config.Config)
-	if ok {
-		return keyFunc(acp.Name, acp.Namespace)
 	}
 	arn, ok := any(a).(ResourceNamer)
 	if ok {
@@ -109,15 +58,6 @@ func GetKey[O any](a O) string {
 		return strconv.FormatUint(uint64(auid.uid()), 10)
 	}
 
-	akclient, ok := any(a).(kube.Client)
-	if ok {
-		return string(akclient.ClusterID())
-	}
-
-	ack := GetApplyConfigKey(a)
-	if ack != nil {
-		return *ack
-	}
 	panic(fmt.Sprintf("Cannot get Key, got %T", a))
 }
 
@@ -148,33 +88,6 @@ func (n Named) String() string {
 	return n.ResourceName()
 }
 
-// GetApplyConfigKey returns the key for the ApplyConfig.
-// If there is none, this will return nil.
-func GetApplyConfigKey[O any](a O) *string {
-	// Reflection is expensive; short circuit here
-	if !strings.HasSuffix(ptr.TypeName[O](), "ApplyConfiguration") {
-		return nil
-	}
-	val := reflect.ValueOf(a)
-
-	if val.Kind() == reflect.Pointer {
-		val = val.Elem()
-	}
-	if val.Kind() != reflect.Struct {
-		return nil
-	}
-
-	specField := val.FieldByName("ObjectMetaApplyConfiguration")
-	if !specField.IsValid() {
-		return nil
-	}
-	meta := specField.Interface().(*acmetav1.ObjectMetaApplyConfiguration)
-	if meta.Namespace != nil && len(*meta.Namespace) > 0 {
-		return ptr.Of(*meta.Namespace + "/" + *meta.Name)
-	}
-	return meta.Name
-}
-
 // keyFunc is the internal API key function that returns "namespace"/"name" or
 // "name" if "namespace" is empty
 func keyFunc(name, namespace string) string {
@@ -190,16 +103,16 @@ func waitForCacheSync(name string, stop <-chan struct{}, collections ...<-chan s
 	t0 := time.Now()
 	defer func() {
 		if r {
-			log.WithLabels("name", name, "time", time.Since(t0)).Debugf("sync complete")
+			log.Debug("sync complete", "name", name, "time", time.Since(t0))
 		} else {
-			log.WithLabels("name", name, "time", time.Since(t0)).Errorf("sync failed")
+			log.Error("sync failed", "name", name, "time", time.Since(t0))
 		}
 	}()
 	for _, col := range collections {
 		for {
 			select {
 			case <-t.C:
-				log.WithLabels("name", name, "time", time.Since(t0)).Debugf("waiting for sync...")
+				log.Debug("waiting for sync...", "name", name, "time", time.Since(t0))
 				continue
 			case <-stop:
 				return false

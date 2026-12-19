@@ -20,6 +20,7 @@ package leak
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"runtime"
 	"sort"
@@ -29,9 +30,8 @@ import (
 
 	"go.uber.org/atomic"
 
-	"istio.io/istio/pkg/log"
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/retry"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/util/retry"
 )
 
 var goroutinesToIgnore = []string{
@@ -199,7 +199,7 @@ func CheckMain(m TestingM) {
 
 	if exitCode == 0 {
 		if err := check(nil); err != nil {
-			log.Errorf("fatal: %v", err)
+			slog.Error(fmt.Sprintf("fatal: %v", err))
 			exitCode = 1
 		}
 	}
@@ -284,7 +284,7 @@ func interestingGoroutines() ([]*goroutine, error) {
 		gr, err := interestingGoroutine(g)
 		if err != nil {
 			if strings.Contains(err.Error(), "error parsing stack") {
-				log.Errorf("error parsing the following stack:\n%q\nTotal stack:\n%q", g, string(buf))
+				slog.Error(fmt.Sprintf("error parsing the following stack:\n%q\nTotal stack:\n%q", g, string(buf)))
 			}
 			return nil, err
 		} else if gr == nil {

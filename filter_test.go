@@ -19,7 +19,7 @@ import (
 	"reflect"
 	"testing"
 
-	"istio.io/istio/pkg/util/smallset"
+	"github.com/agentgateway/krt/internal/smallset"
 )
 
 func TestFilterNeedsMatching(t *testing.T) {

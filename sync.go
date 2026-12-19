@@ -15,7 +15,7 @@
 package krt
 
 import (
-	"istio.io/istio/pkg/kube"
+	"github.com/agentgateway/krt/kube"
 )
 
 type Syncer interface {

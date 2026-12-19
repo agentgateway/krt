@@ -15,10 +15,13 @@
 package krt
 
 import (
+	"context"
+	"log/slog"
+
 	"k8s.io/apimachinery/pkg/types"
 
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/slices"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/slices"
 )
 
 func FetchOne[T any](ctx HandlerContext, c Collection[T], opts ...FetchOption) *T {
@@ -129,18 +132,18 @@ func fetch[T any](ctx HandlerContext, cc Collection[T], allowMissingContext bool
 		list = c.ListFiltered(matches)
 	}
 	// Removed redundant filtering as it is already handled above.
-	if log.DebugEnabled() {
+	if log.Enabled(context.Background(), slog.LevelDebug) {
 		var parent string
 		if ctx != nil {
 			h := ctx.(registerDependency)
 			parent = h.name()
 		}
-		log.WithLabels(
+		log.Debug("fetch",
 			"parent", parent,
 			"fetch", c.name(),
 			"filter", &d.filter,
 			"size", len(list),
-		).Debugf("Fetch")
+		)
 	}
 	return list
 }

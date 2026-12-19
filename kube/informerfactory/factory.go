@@ -29,17 +29,17 @@ package informerfactory
 
 import (
 	"fmt"
+	"log/slog"
+	"os"
 	"runtime/debug"
 	"sync"
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/cache"
 
-	"istio.io/istio/pilot/pkg/features"
-	"istio.io/istio/pkg/config/schema/gvr"
-	"istio.io/istio/pkg/kube/kubetypes"
-	"istio.io/istio/pkg/log"
-	"istio.io/istio/pkg/util/sets"
+	"github.com/agentgateway/krt/internal/features"
+	"github.com/agentgateway/krt/internal/sets"
+	"github.com/agentgateway/krt/kube/kubetypes"
 )
 
 // NewInformerFunc returns a SharedIndexInformer.
@@ -144,22 +144,17 @@ func (f *informerFactory) InformerFor(resource schema.GroupVersionResource, opts
 	return f.makeStartableInformer(informer, key)
 }
 
-func allowedOverlap(resource schema.GroupVersionResource) bool {
-	// We register an optimized Pod watcher for standard flow, but for the experimental analysis feature we need the full pod,
-	// so we start another watch.
-	// We may want to reconsider this if the analysis feature becomes stable.
-	return features.EnableAnalysis && resource == gvr.Pod
-}
-
 func checkInformerOverlap(inf builtInformer, resource schema.GroupVersionResource, opts kubetypes.InformerOptions) {
 	if fmt.Sprintf("%p", inf.objectTransform) == fmt.Sprintf("%p", opts.ObjectTransform) {
 		return
 	}
-	l := log.Warnf
-	if features.EnableUnsafeAssertions && !allowedOverlap(resource) {
-		l = log.Fatalf
+	msg := fmt.Sprintf("for type %v, registered conflicting ObjectTransform. %p != %p, Stack: %v",
+		resource, inf.objectTransform, opts.ObjectTransform, string(debug.Stack()))
+	if features.EnableUnsafeAssertions {
+		slog.Error(msg)
+		os.Exit(1)
 	}
-	l("for type %v, registered conflicting ObjectTransform. %p != %p, Stack: %v", resource, inf.objectTransform, opts.ObjectTransform, string(debug.Stack()))
+	slog.Warn(msg)
 }
 
 func (f *informerFactory) makeStartableInformer(informer cache.SharedIndexInformer, key informerKey) StartableInformer {

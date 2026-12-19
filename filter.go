@@ -15,14 +15,16 @@
 package krt
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/types"
 
-	"istio.io/istio/pkg/config/labels"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/util/smallset"
+	"github.com/agentgateway/krt/internal/labels"
+	"github.com/agentgateway/krt/internal/slices"
+	"github.com/agentgateway/krt/internal/smallset"
 )
 
 type filter struct {
@@ -108,7 +110,7 @@ func (f *filter) reverseIndexKey() ([]string, indexedDependencyType, objectKeyEx
 func (f *filter) String() string {
 	attrs := []string{}
 	if !f.keys.IsNil() {
-		attrs = append(attrs, "keys="+f.keys.String())
+		attrs = append(attrs, "keys="+fmt.Sprint(f.keys.List()))
 	}
 	if x := f.extra; x != nil {
 		if x.selectsNonEmpty != nil {
@@ -237,16 +239,16 @@ func (f *filter) Matches(object any, forList bool) bool {
 		// First, lookup directly by key. This is cheap
 		// an empty set will match none
 		if !f.keys.IsNil() && !f.keys.Contains(GetKey[any](object)) {
-			if log.DebugEnabled() {
-				log.Debugf("no match key: %q vs %q", f.keys, GetKey[any](object))
+			if log.Enabled(context.Background(), slog.LevelDebug) {
+				log.Debug("no match key", "expected", f.keys, "actual", GetKey[any](object))
 			}
 			return false
 		}
 		// Index is also cheap, and often used to filter namespaces out. Make sure we do this early
 		if f.index != nil {
 			if !f.index.lookup.matches(object) {
-				if log.DebugEnabled() {
-					log.Debugf("no match index")
+				if log.Enabled(context.Background(), slog.LevelDebug) {
+					log.Debug("no match index")
 				}
 				return false
 			}
@@ -256,27 +258,27 @@ func (f *filter) Matches(object any, forList bool) bool {
 	// Rest is expensive
 	if x := f.extra; x != nil {
 		if x.selects != nil && !labels.Instance(getLabelSelector(object)).SubsetOf(x.selects) {
-			if log.DebugEnabled() {
-				log.Debugf("no match selects: %q vs %q", x.selects, getLabelSelector(object))
+			if log.Enabled(context.Background(), slog.LevelDebug) {
+				log.Debug("no match selects", "expected", x.selects, "actual", getLabelSelector(object))
 			}
 			return false
 		}
 		if x.selectsNonEmpty != nil && !labels.Instance(getLabelSelector(object)).Match(x.selectsNonEmpty) {
-			if log.DebugEnabled() {
-				log.Debugf("no match selectsNonEmpty: %q vs %q", x.selectsNonEmpty, getLabelSelector(object))
+			if log.Enabled(context.Background(), slog.LevelDebug) {
+				log.Debug("no match selectsNonEmpty", "expected", x.selectsNonEmpty, "actual", getLabelSelector(object))
 			}
 			return false
 		}
 		if x.labels != nil && !labels.Instance(x.labels).SubsetOf(getLabels(object)) {
-			if log.DebugEnabled() {
-				log.Debugf("no match labels: %q vs %q", x.labels, getLabels(object))
+			if log.Enabled(context.Background(), slog.LevelDebug) {
+				log.Debug("no match labels", "expected", x.labels, "actual", getLabels(object))
 			}
 			return false
 		}
 	}
 	if f.generic != nil && !f.generic(object) {
-		if log.DebugEnabled() {
-			log.Debugf("no match generic")
+		if log.Enabled(context.Background(), slog.LevelDebug) {
+			log.Debug("no match generic")
 		}
 		return false
 	}

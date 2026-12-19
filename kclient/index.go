@@ -17,8 +17,8 @@ package kclient
 import (
 	"fmt"
 
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/slices"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/slices"
 )
 
 type Index[K any, O controllers.ComparableObject] interface {

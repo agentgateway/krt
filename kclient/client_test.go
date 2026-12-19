@@ -25,45 +25,34 @@ import (
 	"go.uber.org/atomic"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	klabels "k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/watch"
-	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 
-	ext "istio.io/api/extensions/v1alpha1"
-	meshconfig "istio.io/api/mesh/v1alpha1"
-	istioclient "istio.io/client-go/pkg/apis/extensions/v1alpha1"
-	istionetclient "istio.io/client-go/pkg/apis/networking/v1"
-	oldistionetclient "istio.io/client-go/pkg/apis/networking/v1alpha3"
-	"istio.io/istio/pilot/pkg/features"
-	"istio.io/istio/pkg/config"
-	"istio.io/istio/pkg/config/mesh/meshwatcher"
-	"istio.io/istio/pkg/config/schema/gvk"
-	"istio.io/istio/pkg/config/schema/gvr"
-	"istio.io/istio/pkg/config/schema/kubeclient"
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/kclient/clienttest"
-	"istio.io/istio/pkg/kube/kubetypes"
-	filter "istio.io/istio/pkg/kube/namespace"
-	"istio.io/istio/pkg/monitoring/monitortest"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
-	"istio.io/istio/pkg/test/util/retry"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/slices"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/kubetest"
+	"github.com/agentgateway/krt/internal/test/util/assert"
+	"github.com/agentgateway/krt/internal/test/util/retry"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kclient/clienttest"
+	"github.com/agentgateway/krt/kube"
+	"github.com/agentgateway/krt/kube/kubetypes"
 )
 
 func TestSwappingClientIndex(t *testing.T) {
 	stop := test.NewStop(t)
-	c := kube.NewFakeClient()
-	wasm := kclient.NewDelayedInformer[controllers.Object](c, gvr.WasmPlugin, kubetypes.StandardInformer, kubetypes.Filter{})
+	c := kubetest.NewFakeClient()
+	wasm := kclient.NewDelayedInformer[controllers.Object](c, kubetest.NetworkPolicy, kubetypes.StandardInformer, kubetypes.Filter{})
 	c.RunAndWait(stop)
 	idx := kclient.CreateStringIndex(wasm, "imagePullSecret", func(o controllers.Object) []string {
-		return []string{o.(*istioclient.WasmPlugin).Spec.ImagePullSecret}
+		return []string{o.(*networkingv1.NetworkPolicy).Spec.PodSelector.MatchLabels["imagePullSecret"]}
 	})
 	assertIndex := func(k string, we ...controllers.Object) {
 		t.Helper()
@@ -71,17 +60,19 @@ func TestSwappingClientIndex(t *testing.T) {
 	}
 	// To start, no response
 	assertIndex("secret1")
-	wt := clienttest.NewWriter[*istioclient.WasmPlugin](t, c)
-	wasm1 := &istioclient.WasmPlugin{
+	wt := clienttest.NewWriter[*networkingv1.NetworkPolicy](t, c)
+	wasm1 := &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: "name", Namespace: "default"},
-		Spec:       ext.WasmPlugin{ImagePullSecret: "secret1"},
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{"imagePullSecret": "secret1"}},
+		},
 	}
 	wt.Create(wasm1)
 	// Still no response since we haven't started yet
 	assertIndex("secret1")
 
 	// Make the CRD
-	clienttest.MakeCRD(t, c, gvr.WasmPlugin)
+	clienttest.MakeCRD(t, c, kubetest.NetworkPolicy)
 	// CRD is added, make sure index now works
 	assertIndex("secret1", wasm1)
 }
@@ -89,18 +80,18 @@ func TestSwappingClientIndex(t *testing.T) {
 func TestSwappingClient(t *testing.T) {
 	t.Run("CRD partially ready", func(t *testing.T) {
 		stop := test.NewStop(t)
-		c := kube.NewFakeClient()
-		wasm := kclient.NewDelayedInformer[controllers.Object](c, gvr.WasmPlugin, kubetypes.StandardInformer, kubetypes.Filter{})
-		wt := clienttest.NewWriter[*istioclient.WasmPlugin](t, c)
+		c := kubetest.NewFakeClient()
+		wasm := kclient.NewDelayedInformer[controllers.Object](c, kubetest.NetworkPolicy, kubetypes.StandardInformer, kubetypes.Filter{})
+		wt := clienttest.NewWriter[*networkingv1.NetworkPolicy](t, c)
 		tracker := assert.NewTracker[string](t)
 		wasm.AddEventHandler(clienttest.TrackerHandler(tracker))
 		go constantlyAccessForRaceDetection(stop, wasm)
 
 		// CRD and Delayed client are ready to go by the time we start informers
-		clienttest.MakeCRD(t, c, gvr.WasmPlugin)
+		clienttest.MakeCRD(t, c, kubetest.NetworkPolicy)
 		c.RunAndWait(stop)
 
-		wt.Create(&istioclient.WasmPlugin{
+		wt.Create(&networkingv1.NetworkPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: "name", Namespace: "default"},
 		})
 		assert.EventuallyEqual(t, func() int {
@@ -110,22 +101,22 @@ func TestSwappingClient(t *testing.T) {
 	})
 	t.Run("CRD fully ready", func(t *testing.T) {
 		stop := test.NewStop(t)
-		c := kube.NewFakeClient()
+		c := kubetest.NewFakeClient()
 
 		// Only CRD is ready to go by the time we start informers
-		clienttest.MakeCRD(t, c, gvr.WasmPlugin)
+		clienttest.MakeCRD(t, c, kubetest.NetworkPolicy)
 		c.RunAndWait(stop)
 
 		// Now that CRD is synced, we create the client
-		wasm := kclient.NewDelayedInformer[controllers.Object](c, gvr.WasmPlugin, kubetypes.StandardInformer, kubetypes.Filter{})
-		wt := clienttest.NewWriter[*istioclient.WasmPlugin](t, c)
+		wasm := kclient.NewDelayedInformer[controllers.Object](c, kubetest.NetworkPolicy, kubetypes.StandardInformer, kubetypes.Filter{})
+		wt := clienttest.NewWriter[*networkingv1.NetworkPolicy](t, c)
 		tracker := assert.NewTracker[string](t)
 		wasm.AddEventHandler(clienttest.TrackerHandler(tracker))
 		go constantlyAccessForRaceDetection(stop, wasm)
 		c.RunAndWait(stop)
 		kube.WaitForCacheSync("test", test.NewStop(t), wasm.HasSynced)
 
-		wt.Create(&istioclient.WasmPlugin{
+		wt.Create(&networkingv1.NetworkPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: "name", Namespace: "default"},
 		})
 		assert.EventuallyEqual(t, func() int {
@@ -135,10 +126,10 @@ func TestSwappingClient(t *testing.T) {
 	})
 	t.Run("CRD not ready", func(t *testing.T) {
 		stop := test.NewStop(t)
-		c := kube.NewFakeClient()
+		c := kubetest.NewFakeClient()
 
 		// Client created before CRDs are ready
-		wasm := kclient.NewDelayedInformer[controllers.Object](c, gvr.WasmPlugin, kubetypes.StandardInformer, kubetypes.Filter{})
+		wasm := kclient.NewDelayedInformer[controllers.Object](c, kubetest.NetworkPolicy, kubetypes.StandardInformer, kubetypes.Filter{})
 		tracker := assert.NewTracker[string](t)
 		wasm.AddEventHandler(clienttest.TrackerHandler(tracker))
 		go constantlyAccessForRaceDetection(stop, wasm)
@@ -149,14 +140,14 @@ func TestSwappingClient(t *testing.T) {
 		assert.Equal(t, len(wasm.List("", klabels.Everything())), 0)
 
 		// Now we add the CRD
-		clienttest.MakeCRD(t, c, gvr.WasmPlugin)
+		clienttest.MakeCRD(t, c, kubetest.NetworkPolicy)
 		// This is pretty bad, but purely works around https://github.com/kubernetes/kubernetes/issues/95372
 		// which impacts only the fake client.
 		// Basically if the Create happens between the List and Watch it is lost. But we don't know when
 		// this occurs, so we just retry
-		cl := kclient.NewWriteClient[*istioclient.WasmPlugin](c)
+		cl := kclient.NewWriteClient[*networkingv1.NetworkPolicy](c)
 		retry.UntilSuccessOrFail(t, func() error {
-			cl.Create(&istioclient.WasmPlugin{
+			cl.Create(&networkingv1.NetworkPolicy{
 				ObjectMeta: metav1.ObjectMeta{Name: "name", Namespace: "default"},
 			})
 			for attempt := 0; attempt < 10; attempt++ {
@@ -173,11 +164,11 @@ func TestSwappingClient(t *testing.T) {
 	})
 	t.Run("watcher not run ready", func(t *testing.T) {
 		stop := test.NewStop(t)
-		c := kube.NewFakeClient()
+		c := kubetest.NewFakeClient()
 
 		// Client created before CRDs are ready
-		wasm := kclient.NewDelayedInformer[controllers.Object](c, gvr.WasmPlugin, kubetypes.StandardInformer, kubetypes.Filter{})
-		wt := clienttest.NewWriter[*istioclient.WasmPlugin](t, c)
+		wasm := kclient.NewDelayedInformer[controllers.Object](c, kubetest.NetworkPolicy, kubetypes.StandardInformer, kubetypes.Filter{})
+		wt := clienttest.NewWriter[*networkingv1.NetworkPolicy](t, c)
 		tracker := assert.NewTracker[string](t)
 		wasm.AddEventHandler(clienttest.TrackerHandler(tracker))
 		go constantlyAccessForRaceDetection(stop, wasm)
@@ -188,11 +179,11 @@ func TestSwappingClient(t *testing.T) {
 		assert.Equal(t, len(wasm.List("", klabels.Everything())), 0)
 
 		// Now we add the CRD
-		clienttest.MakeCRD(t, c, gvr.WasmPlugin)
+		clienttest.MakeCRD(t, c, kubetest.NetworkPolicy)
 
 		// Start everything up
 		c.RunAndWait(stop)
-		wt.Create(&istioclient.WasmPlugin{
+		wt.Create(&networkingv1.NetworkPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: "name", Namespace: "default"},
 		})
 		assert.EventuallyEqual(t, func() int {
@@ -202,31 +193,21 @@ func TestSwappingClient(t *testing.T) {
 	})
 }
 
+// istio registers an extra type with a custom list function via kubeclient.Register. Here every type is
+// registered up front, so a list reactor on the fake client stands in for the custom list function.
 func TestDelayedClientWithRegisteredType(t *testing.T) {
-	kubeclient.Register[*oldistionetclient.DestinationRule](
-		gvr.DestinationRule_v1beta1,
-		gvk.DestinationRule_v1beta1.Kubernetes(),
-		func(ctx context.Context, c kubeclient.ClientGetter, namespace string, o metav1.ListOptions) (runtime.Object, error) {
-			// HACK: we can't  use clienttest.NewWriter with the old struct
-			return &oldistionetclient.DestinationRuleList{
-				Items: []*oldistionetclient.DestinationRule{{
-					ObjectMeta: metav1.ObjectMeta{Name: "fake-item", Namespace: "test-ns"},
-				}},
-			}, nil
-		},
-		func(ctx context.Context, c kubeclient.ClientGetter, namespace string, o metav1.ListOptions) (watch.Interface, error) {
-			return c.Istio().NetworkingV1alpha3().DestinationRules(namespace).Watch(ctx, o)
-		},
-		func(c kubeclient.ClientGetter, namespace string) kubetypes.WriteAPI[*oldistionetclient.DestinationRule] {
-			return c.Istio().NetworkingV1alpha3().DestinationRules(namespace)
-		},
-	)
-
-	c := kube.NewFakeClient()
-	clienttest.MakeCRD(t, c, gvr.DestinationRule_v1beta1)
-	inf := kclient.NewDelayedInformer[*oldistionetclient.DestinationRule](
+	c := kubetest.NewFakeClient()
+	c.Fake().PrependReactor("list", kubetest.NetworkPolicy.Resource, func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, &networkingv1.NetworkPolicyList{
+			Items: []networkingv1.NetworkPolicy{{
+				ObjectMeta: metav1.ObjectMeta{Name: "fake-item", Namespace: "test-ns"},
+			}},
+		}, nil
+	})
+	clienttest.MakeCRD(t, c, kubetest.NetworkPolicy)
+	inf := kclient.NewDelayedInformer[*networkingv1.NetworkPolicy](
 		c,
-		gvr.DestinationRule_v1beta1,
+		kubetest.NetworkPolicy,
 		kubetypes.StandardInformer,
 		kubetypes.Filter{},
 	)
@@ -259,7 +240,7 @@ func constantlyAccessForRaceDetection(stop chan struct{}, wt kclient.Untyped) {
 
 func TestHasSynced(t *testing.T) {
 	handled := atomic.NewInt64(0)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	deployments := kclient.New[*appsv1.Deployment](c)
 	obj1 := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "1", Namespace: "default"},
@@ -279,7 +260,7 @@ func TestHasSynced(t *testing.T) {
 
 func TestClient(t *testing.T) {
 	tracker := assert.NewTracker[string](t)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	deployments := kclient.NewFiltered[*appsv1.Deployment](c, kclient.Filter{ObjectFilter: kubetypes.NewStaticObjectFilter(func(t any) bool {
 		return t.(*appsv1.Deployment).Spec.MinReadySeconds < 100
 	})})
@@ -287,15 +268,15 @@ func TestClient(t *testing.T) {
 	tester := clienttest.Wrap(t, deployments)
 
 	c.RunAndWait(test.NewStop(t))
-	obj1 := kube.EnsureTypeMeta(&appsv1.Deployment{
+	obj1 := kubetest.EnsureTypeMeta(&appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "1", Namespace: "default"},
 		Spec:       appsv1.DeploymentSpec{MinReadySeconds: 1},
 	})
-	obj2 := kube.EnsureTypeMeta(&appsv1.Deployment{
+	obj2 := kubetest.EnsureTypeMeta(&appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "2", Namespace: "default"},
 		Spec:       appsv1.DeploymentSpec{MinReadySeconds: 10},
 	})
-	obj3 := kube.EnsureTypeMeta(&appsv1.Deployment{
+	obj3 := kubetest.EnsureTypeMeta(&appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "3", Namespace: "default"},
 		Spec:       appsv1.DeploymentSpec{MinReadySeconds: 100},
 	})
@@ -356,7 +337,7 @@ func TestClient(t *testing.T) {
 func TestShutdown(t *testing.T) {
 	tracker := assert.NewTracker[string](t)
 	removeTracker := assert.NewTracker[string](t)
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	deployments := kclient.NewFiltered[*appsv1.Deployment](c, kclient.Filter{})
 	deployments.AddEventHandler(clienttest.TrackerHandler(tracker))
 	removeReg := deployments.AddEventHandler(clienttest.TrackerHandler(removeTracker))
@@ -397,28 +378,28 @@ func TestShutdown(t *testing.T) {
 func TestDelayedShutdownHandler(t *testing.T) {
 	for _, crdReadyFirst := range []bool{true, false} {
 		t.Run(fmt.Sprintf("crdReadyBeforeHandlers=%v", crdReadyFirst), func(t *testing.T) {
-			c := kube.NewFakeClient()
+			c := kubetest.NewFakeClient()
 			if crdReadyFirst {
-				clienttest.MakeCRD(t, c, gvr.WasmPlugin)
+				clienttest.MakeCRD(t, c, kubetest.NetworkPolicy)
 				c.RunAndWait(test.NewStop(t))
 			}
-			wasm := kclient.NewDelayedInformer[controllers.Object](c, gvr.WasmPlugin, kubetypes.StandardInformer, kubetypes.Filter{})
+			wasm := kclient.NewDelayedInformer[controllers.Object](c, kubetest.NetworkPolicy, kubetypes.StandardInformer, kubetypes.Filter{})
 			keep := assert.NewTracker[string](t)
 			remove := assert.NewTracker[string](t)
 			wasm.AddEventHandler(clienttest.TrackerHandler(keep))
 			removeReg := wasm.AddEventHandler(clienttest.TrackerHandler(remove))
 			c.RunAndWait(test.NewStop(t))
 			if !crdReadyFirst {
-				clienttest.MakeCRD(t, c, gvr.WasmPlugin)
+				clienttest.MakeCRD(t, c, kubetest.NetworkPolicy)
 			}
-			wt := clienttest.NewWriter[*istioclient.WasmPlugin](t, c)
-			wt.Create(&istioclient.WasmPlugin{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"}})
+			wt := clienttest.NewWriter[*networkingv1.NetworkPolicy](t, c)
+			wt.Create(&networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"}})
 			keep.WaitOrdered("add/a")
 			remove.WaitOrdered("add/a")
 
 			// Shutdown one, the other should still get events
 			wasm.ShutdownHandler(removeReg)
-			wt.Create(&istioclient.WasmPlugin{ObjectMeta: metav1.ObjectMeta{Name: "b", Namespace: "default"}})
+			wt.Create(&networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "b", Namespace: "default"}})
 			keep.WaitOrdered("add/b")
 			remove.Empty()
 
@@ -427,7 +408,7 @@ func TestDelayedShutdownHandler(t *testing.T) {
 			lateReg := wasm.AddEventHandler(clienttest.TrackerHandler(late))
 			assert.EventuallyEqual(t, lateReg.HasSynced, true)
 			late.WaitUnordered("add/a", "add/b")
-			wt.Create(&istioclient.WasmPlugin{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}})
+			wt.Create(&networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}})
 			keep.WaitOrdered("add/c")
 			late.WaitOrdered("add/c")
 			remove.Empty()
@@ -435,22 +416,15 @@ func TestDelayedShutdownHandler(t *testing.T) {
 	}
 }
 
-func TestErrorHandler(t *testing.T) {
-	mt := monitortest.New(t)
-	c := kube.NewFakeClient()
-	// Prevent List from succeeding
-	c.Kube().(*fake.Clientset).Fake.PrependReactor("*", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, fmt.Errorf("nope, out of luck")
-	})
-	c.RunAndWait(test.NewStop(t))
-	deployments := kclient.New[*appsv1.Deployment](c)
-	deployments.Start(test.NewStop(t))
-	mt.Assert("controller_sync_errors_total", map[string]string{"cluster": "fake"}, monitortest.AtLeast(1))
-}
+const informerWatchNamespace = "istio-system"
 
 func TestToOpts(t *testing.T) {
-	test.SetForTest(t, &features.InformerWatchNamespace, "istio-system")
-	c := kube.NewFakeClient()
+	// istio sets the global features.InformerWatchNamespace; here the watch namespace is a client option.
+	c, err := kube.NewClientWithOptions(&rest.Config{Host: "https://example.test"}, kubetest.Registry(), kube.Options{
+		ClusterID:      "fake",
+		WatchNamespace: informerWatchNamespace,
+	})
+	assert.NoError(t, err)
 	c.RunAndWait(test.NewStop(t))
 	cases := []struct {
 		name   string
@@ -460,7 +434,7 @@ func TestToOpts(t *testing.T) {
 	}{
 		{
 			name: "watch pods in the foo namespace",
-			gvr:  gvr.Pod,
+			gvr:  kubetest.Pod,
 			filter: kclient.Filter{
 				Namespace: "foo",
 			},
@@ -471,15 +445,15 @@ func TestToOpts(t *testing.T) {
 		},
 		{
 			name: "watch pods in the InformerWatchNamespace",
-			gvr:  gvr.Pod,
+			gvr:  kubetest.Pod,
 			want: kubetypes.InformerOptions{
-				Namespace: features.InformerWatchNamespace,
+				Namespace: informerWatchNamespace,
 				Cluster:   c.ClusterID(),
 			},
 		},
 		{
 			name: "watch namespaces",
-			gvr:  gvr.Namespace,
+			gvr:  kubetest.Namespace,
 			want: kubetypes.InformerOptions{
 				Namespace: "",
 				Cluster:   c.ClusterID(),
@@ -498,12 +472,12 @@ func TestToOpts(t *testing.T) {
 
 func TestFilterNamespace(t *testing.T) {
 	tracker := assert.NewTracker[string](t)
-	c := kube.NewFakeClient()
-	meshWatcher := meshwatcher.NewTestWatcher(&meshconfig.MeshConfig{DiscoverySelectors: []*meshconfig.LabelSelector{{
+	c := kubetest.NewFakeClient()
+	meshWatcher := newTestMeshWatcher(&meshConfig{DiscoverySelectors: []*metav1.LabelSelector{{
 		MatchLabels: map[string]string{"kubernetes.io/metadata.name": "selected"},
 	}}})
 	testns := clienttest.NewWriter[*corev1.Namespace](t, c)
-	discoveryNamespacesFilter := filter.NewDiscoveryNamespacesFilter(
+	discoveryNamespacesFilter := newDiscoveryNamespacesFilter(
 		kclient.New[*corev1.Namespace](c),
 		meshWatcher,
 		test.NewStop(t),
@@ -542,13 +516,13 @@ func TestFilterNamespace(t *testing.T) {
 func TestFilter(t *testing.T) {
 	tracker := assert.NewTracker[string](t)
 	removeTracker := assert.NewTracker[string](t)
-	c := kube.NewFakeClient()
-	meshWatcher := meshwatcher.NewTestWatcher(&meshconfig.MeshConfig{})
+	c := kubetest.NewFakeClient()
+	meshWatcher := newTestMeshWatcher(&meshConfig{})
 	testns := clienttest.NewWriter[*corev1.Namespace](t, c)
 	testns.Create(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", Labels: map[string]string{"kubernetes.io/metadata.name": "default"}}})
 	testns.Create(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "selected", Labels: map[string]string{"kubernetes.io/metadata.name": "selected"}}})
 	namespaces := kclient.New[*corev1.Namespace](c)
-	discoveryNamespacesFilter := filter.NewDiscoveryNamespacesFilter(
+	discoveryNamespacesFilter := newDiscoveryNamespacesFilter(
 		namespaces,
 		meshWatcher,
 		test.NewStop(t),
@@ -561,23 +535,23 @@ func TestFilter(t *testing.T) {
 
 	// Create two dynamic informers: one with CRD initially ready, one later
 	// Ready now
-	clienttest.MakeCRD(t, c, gvr.WasmPlugin)
+	clienttest.MakeCRD(t, c, kubetest.NetworkPolicy)
 	c.RunAndWait(test.NewStop(t)) // Run now to run CRDs
-	crd := kclient.NewDelayedInformer[controllers.Object](c, gvr.WasmPlugin, kubetypes.StandardInformer, kubetypes.Filter{
+	crd := kclient.NewDelayedInformer[controllers.Object](c, kubetest.NetworkPolicy, kubetypes.StandardInformer, kubetypes.Filter{
 		ObjectFilter: discoveryNamespacesFilter,
 	})
-	wt := clienttest.NewWriter[*istioclient.WasmPlugin](t, c)
+	wt := clienttest.NewWriter[*networkingv1.NetworkPolicy](t, c)
 	crd.AddEventHandler(clienttest.TrackerHandler(tracker))
 
 	// Ready later
-	vscrd := kclient.NewDelayedInformer[controllers.Object](c, gvr.VirtualService, kubetypes.StandardInformer, kubetypes.Filter{
+	vscrd := kclient.NewDelayedInformer[controllers.Object](c, kubetest.Ingress, kubetypes.StandardInformer, kubetypes.Filter{
 		ObjectFilter: discoveryNamespacesFilter,
 	})
-	vst := clienttest.NewWriter[*istionetclient.VirtualService](t, c)
+	vst := clienttest.NewWriter[*networkingv1.Ingress](t, c)
 	vscrd.AddEventHandler(clienttest.TrackerHandler(tracker))
 	c.RunAndWait(test.NewStop(t))
 
-	clienttest.MakeCRD(t, c, gvr.VirtualService)
+	clienttest.MakeCRD(t, c, kubetest.Ingress)
 	tester := clienttest.Wrap(t, deployments)
 	obj1 := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "1", Namespace: "default"},
@@ -598,24 +572,24 @@ func TestFilter(t *testing.T) {
 	assert.Equal(t, len(tester.List("", klabels.Everything())), 2)
 
 	// Update the selectors...
-	meshWatcher.Set(&meshconfig.MeshConfig{DiscoverySelectors: []*meshconfig.LabelSelector{{
+	meshWatcher.Set(&meshConfig{DiscoverySelectors: []*metav1.LabelSelector{{
 		MatchLabels: map[string]string{"kubernetes.io/metadata.name": "selected"},
 	}}})
 	tracker.WaitOrdered("delete/1")
 	assert.Equal(t, len(tester.List("", klabels.Everything())), 1)
 
-	wt.Create(&istioclient.WasmPlugin{
+	wt.Create(&networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: "name1", Namespace: "not-selected"},
 	})
-	wt.Create(&istioclient.WasmPlugin{
+	wt.Create(&networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: "name2", Namespace: "selected"},
 	})
 	tracker.WaitOrdered("add/name2")
 
-	vst.Create(&istionetclient.VirtualService{
+	vst.Create(&networkingv1.Ingress{
 		ObjectMeta: metav1.ObjectMeta{Name: "name3", Namespace: "not-selected"},
 	})
-	vst.Create(&istionetclient.VirtualService{
+	vst.Create(&networkingv1.Ingress{
 		ObjectMeta: metav1.ObjectMeta{Name: "name4", Namespace: "selected"},
 	})
 	tracker.WaitOrdered("add/name4")
@@ -625,19 +599,19 @@ func TestFilter(t *testing.T) {
 	// Remove the other handler through ShutdownHandlers
 	deployments.ShutdownHandlers()
 	// We should get no event
-	meshWatcher.Set(&meshconfig.MeshConfig{DiscoverySelectors: []*meshconfig.LabelSelector{}})
+	meshWatcher.Set(&meshConfig{DiscoverySelectors: []*metav1.LabelSelector{}})
 	tracker.Empty()
 }
 
 func TestFilterClusterScoped(t *testing.T) {
 	tracker := assert.NewTracker[string](t)
-	c := kube.NewFakeClient()
-	meshWatcher := meshwatcher.NewTestWatcher(&meshconfig.MeshConfig{DiscoverySelectors: []*meshconfig.LabelSelector{{
+	c := kubetest.NewFakeClient()
+	meshWatcher := newTestMeshWatcher(&meshConfig{DiscoverySelectors: []*metav1.LabelSelector{{
 		MatchLabels: map[string]string{"kubernetes.io/metadata.name": "selected"},
 	}}})
 	// Note: it is silly to filter cluster scoped resources, but if it is done we should not break.
 	namespaces := kclient.New[*corev1.Namespace](c)
-	discoveryNamespacesFilter := filter.NewDiscoveryNamespacesFilter(
+	discoveryNamespacesFilter := newDiscoveryNamespacesFilter(
 		namespaces,
 		meshWatcher,
 		test.NewStop(t),
@@ -660,17 +634,17 @@ func TestFilterDeadlock(t *testing.T) {
 	// This is a regression test for an issue causing a deadlock when using the filter
 	tracker := assert.NewTracker[string](t)
 
-	c := kube.NewFakeClient(&appsv1.Deployment{
+	c := kubetest.NewFakeClient(&appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "random", Namespace: "test"},
 	})
-	meshWatcher := meshwatcher.NewTestWatcher(&meshconfig.MeshConfig{DiscoverySelectors: []*meshconfig.LabelSelector{{
+	meshWatcher := newTestMeshWatcher(&meshConfig{DiscoverySelectors: []*metav1.LabelSelector{{
 		MatchLabels: map[string]string{"selected": "yes"},
 	}}})
 	stop := test.NewStop(t)
 	testns := clienttest.NewWriter[*corev1.Namespace](t, c)
 	testns.Create(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test", Labels: map[string]string{"selected": "no"}}})
 	namespaces := kclient.New[*corev1.Namespace](c)
-	discoveryNamespacesFilter := filter.NewDiscoveryNamespacesFilter(
+	discoveryNamespacesFilter := newDiscoveryNamespacesFilter(
 		namespaces,
 		meshWatcher,
 		stop,
@@ -683,7 +657,7 @@ func TestFilterDeadlock(t *testing.T) {
 	// The client calls .List() in the handler -- this was the cause of the deadlock.
 	deployments.AddEventHandler(controllers.ObjectHandler(func(o controllers.Object) {
 		for _, obj := range deployments.List(o.GetNamespace(), klabels.Everything()) {
-			tracker.Record(config.NamespacedName(obj).String())
+			tracker.Record(types.NamespacedName{Namespace: obj.GetNamespace(), Name: obj.GetName()}.String())
 		}
 	}))
 	c.RunAndWait(stop)

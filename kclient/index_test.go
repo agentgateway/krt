@@ -24,14 +24,15 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/kclient/clienttest"
-	"istio.io/istio/pkg/kube/kubetypes"
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
-	"istio.io/istio/pkg/test/util/retry"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/kubetest"
+	"github.com/agentgateway/krt/internal/test/util/assert"
+	"github.com/agentgateway/krt/internal/test/util/retry"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kclient/clienttest"
+	"github.com/agentgateway/krt/kube"
+	"github.com/agentgateway/krt/kube/kubetypes"
 )
 
 type SaNode struct {
@@ -44,7 +45,7 @@ func (s SaNode) String() string {
 }
 
 func TestIndex(t *testing.T) {
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 	pods := kclient.New[*corev1.Pod](c)
 	c.RunAndWait(test.NewStop(t))
 	index := kclient.CreateIndex[SaNode, *corev1.Pod](pods, "saNode", func(pod *corev1.Pod) []SaNode {
@@ -78,7 +79,7 @@ func TestIndex(t *testing.T) {
 	}
 	assert.Equal(t, index.Lookup(k1), nil)
 	assert.Equal(t, index.Lookup(k2), nil)
-	pod1 := kube.EnsureTypeMeta(&corev1.Pod{
+	pod1 := kubetest.EnsureTypeMeta(&corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "pod",
 			Namespace: "ns",
@@ -88,7 +89,7 @@ func TestIndex(t *testing.T) {
 			NodeName:           "node",
 		},
 	})
-	pod2 := kube.EnsureTypeMeta(&corev1.Pod{
+	pod2 := kubetest.EnsureTypeMeta(&corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "pod2",
 			Namespace: "ns",
@@ -98,7 +99,7 @@ func TestIndex(t *testing.T) {
 			NodeName:           "node",
 		},
 	})
-	pod3 := kube.EnsureTypeMeta(&corev1.Pod{
+	pod3 := kubetest.EnsureTypeMeta(&corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "pod3",
 			Namespace: "ns",
@@ -115,17 +116,17 @@ func TestIndex(t *testing.T) {
 	}
 
 	// When we create a pod, we should (eventually) see it in the index
-	c.Kube().CoreV1().Pods("ns").Create(context.Background(), pod1, metav1.CreateOptions{})
+	kube.GetWriteClient[*corev1.Pod](c, "ns").Create(context.Background(), pod1, metav1.CreateOptions{})
 	assertIndex(k1, pod1)
 	assertIndex(k2)
 
 	// Create another pod; we ought to find it as well now.
-	c.Kube().CoreV1().Pods("ns").Create(context.Background(), pod2, metav1.CreateOptions{})
+	kube.GetWriteClient[*corev1.Pod](c, "ns").Create(context.Background(), pod2, metav1.CreateOptions{})
 	assertIndex(k1, pod1) // Original one must still persist
 	assertIndex(k2, pod2) // New one should be there, eventually
 
 	// Create another pod with the same SA; we ought to find multiple now.
-	c.Kube().CoreV1().Pods("ns").Create(context.Background(), pod3, metav1.CreateOptions{})
+	kube.GetWriteClient[*corev1.Pod](c, "ns").Create(context.Background(), pod3, metav1.CreateOptions{})
 	assertIndex(k1, pod1, pod3) // Original one must still persist
 	assertIndex(k2, pod2)       // New one should be there, eventually
 
@@ -140,24 +141,24 @@ func TestIndex(t *testing.T) {
 		},
 		Node: "node",
 	}
-	c.Kube().CoreV1().Pods("ns").Update(context.Background(), pod1Alt, metav1.UpdateOptions{})
+	kube.GetWriteClient[*corev1.Pod](c, "ns").Update(context.Background(), pod1Alt, metav1.UpdateOptions{})
 	assertIndex(k1, pod3)        // Pod should be dropped from the index
 	assertIndex(keyNew, pod1Alt) // And added under the new key
 
-	c.Kube().CoreV1().Pods("ns").Delete(context.Background(), pod1Alt.Name, metav1.DeleteOptions{})
+	kube.GetWriteClient[*corev1.Pod](c, "ns").Delete(context.Background(), pod1Alt.Name, metav1.DeleteOptions{})
 	assertIndex(k1, pod3) // Shouldn't impact others
 	assertIndex(keyNew)   // but should be removed
 
 	// Should fully cleanup the index on deletes
-	c.Kube().CoreV1().Pods("ns").Delete(context.Background(), pod2.Name, metav1.DeleteOptions{})
-	c.Kube().CoreV1().Pods("ns").Delete(context.Background(), pod3.Name, metav1.DeleteOptions{})
+	kube.GetWriteClient[*corev1.Pod](c, "ns").Delete(context.Background(), pod2.Name, metav1.DeleteOptions{})
+	kube.GetWriteClient[*corev1.Pod](c, "ns").Delete(context.Background(), pod3.Name, metav1.DeleteOptions{})
 	assertIndex(keyNew)
 	assertIndex(k1)
 	assertIndex(k2)
 }
 
 func TestIndexFilters(t *testing.T) {
-	c := kube.NewFakeClient()
+	c := kubetest.NewFakeClient()
 
 	currentAllowedNamespace := atomic.NewString("a")
 	filter := kubetypes.NewStaticObjectFilter(func(obj any) bool {

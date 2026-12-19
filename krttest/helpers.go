@@ -18,30 +18,32 @@ import (
 	"fmt"
 	"strings"
 
-	kubelib "istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/kube"
 )
 
+type testHelper interface {
+	Helper()
+	Fatalf(string, ...any)
+	Cleanup(func())
+}
+
 type MockCollection struct {
-	t      test.Failer
+	stop   <-chan struct{}
 	inputs []any
 }
 
 // NewMock creates a helper to build Collections of static inputs for use with testing.
 // Example usage:
 //
-//	mock := krttest.NewMock(t, []any{serviceFoo, podBar, namespaceBaz})
+//	mock := krttest.NewMock(t, registry, []any{serviceFoo, podBar, namespaceBaz})
 //	pods := krttest.GetMockCollection[Pod](mock) // makes a collection of all Pod types from inputs
-func NewMock(t test.Failer, inputs []any) *MockCollection {
+func NewMock(t testHelper, registry *kube.Registry, inputs []any) *MockCollection {
 	t.Helper()
 	finalInputs := make([]any, 0, len(inputs))
 	for _, input := range inputs {
 		if s, ok := input.(string); ok {
-			objs, err := kubernetesObjectsFromString(s)
+			objs, err := kubernetesObjectsFromString(registry, s)
 			if err != nil {
 				t.Fatalf("invalid yaml: %v", err)
 			}
@@ -50,13 +52,13 @@ func NewMock(t test.Failer, inputs []any) *MockCollection {
 			finalInputs = append(finalInputs, input)
 		}
 	}
-	mc := &MockCollection{t: t, inputs: finalInputs}
+	stop := make(chan struct{})
+	mc := &MockCollection{stop: stop, inputs: finalInputs}
 	t.Cleanup(func() {
-		t.Helper()
-		types := slices.Map(mc.inputs, func(e any) string {
-			return fmt.Sprintf("%T", e)
-		})
-		assert.Equal(t, len(mc.inputs), 0, fmt.Sprintf("some inputs were not consumed: %v (%v)", mc.inputs, types))
+		close(stop)
+		if len(mc.inputs) != 0 {
+			t.Fatalf("some inputs were not consumed: %v", mc.inputs)
+		}
 	})
 	return mc
 }
@@ -65,28 +67,9 @@ func GetMockCollection[T any](mc *MockCollection) krt.Collection[T] {
 	return krt.NewStaticCollection(
 		nil, // Always synced
 		extractType[T](&mc.inputs),
-		krt.WithStop(test.NewStop(mc.t)),
+		krt.WithStop(mc.stop),
 		krt.WithDebugging(krt.GlobalDebugHandler),
 	)
-}
-
-func GetMockPointers[T any](mc *MockCollection) krt.Collection[*T] {
-	values := extractType[T](&mc.inputs)
-	return krt.NewStaticCollection(
-		nil, // Always synced
-		slices.Map(values, ptr.Of),
-		krt.WithStop(test.NewStop(mc.t)),
-		krt.WithDebugging(krt.GlobalDebugHandler),
-	)
-}
-
-func GetMockSingleton[T any](mc *MockCollection) krt.StaticSingleton[T] {
-	t := extractType[T](&mc.inputs)
-	if len(t) > 1 {
-		mc.t.Helper()
-		mc.t.Fatal("multiple types returned")
-	}
-	return krt.NewStatic(slices.First(t), true)
 }
 
 func extractType[T any](items *[]any) []T {
@@ -105,15 +88,10 @@ func extractType[T any](items *[]any) []T {
 	return matched
 }
 
-func Options(t test.Failer) krt.OptionsBuilder {
-	return krt.NewOptionsBuilder(test.NewStop(t), "test", krt.GlobalDebugHandler)
-}
-
-func kubernetesObjectsFromString(s string) ([]any, error) {
+func kubernetesObjectsFromString(registry *kube.Registry, s string) ([]any, error) {
 	var objects []any
-	decode := kubelib.IstioCodec.UniversalDeserializer().Decode
-	objectStrs := strings.Split(s, "\n---\n")
-	for _, s := range objectStrs {
+	decode := registry.Codecs.UniversalDeserializer().Decode
+	for s := range strings.SplitSeq(s, "\n---\n") {
 		if len(strings.TrimSpace(s)) == 0 {
 			continue
 		}

@@ -12,4 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package kclient
+//go:build assert
+
+package features
+
+// EnableUnsafeAssertions replaces istio's UNSAFE_PILOT_ENABLE_RUNTIME_ASSERTIONS. It is controlled by the same
+// `assert` build tag as krt.EnableAssertions.
+const EnableUnsafeAssertions = true

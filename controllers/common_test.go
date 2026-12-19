@@ -22,14 +22,23 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
 
-	"istio.io/istio/pkg/config/schema/gvk"
-	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/test/util/assert"
-	"istio.io/istio/pkg/test/util/retry"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/internal/test/util/assert"
+	"github.com/agentgateway/krt/internal/test/util/retry"
 )
+
+// gvk stands in for istio's pkg/config/schema/gvk.
+var gvk = struct {
+	Deployment, ReferenceGrant, KubernetesGateway schema.GroupVersionKind
+}{
+	Deployment:        schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: "Deployment"},
+	ReferenceGrant:    schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1beta1", Kind: "ReferenceGrant"},
+	KubernetesGateway: schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "Gateway"},
+}
 
 func TestEnqueueForParentHandler(t *testing.T) {
 	var written atomic.String
@@ -56,7 +65,7 @@ func TestEnqueueForParentHandler(t *testing.T) {
 			Name:      "pod",
 			Namespace: "ns",
 			OwnerReferences: []metav1.OwnerReference{{
-				APIVersion: gvk.Deployment.GroupVersion(),
+				APIVersion: gvk.Deployment.GroupVersion().String(),
 				Kind:       gvk.Deployment.Kind,
 				Name:       "deployment",
 				UID:        "1234",
@@ -73,7 +82,7 @@ func TestEnqueueForParentHandler(t *testing.T) {
 			Name:      "pod",
 			Namespace: "ns",
 			OwnerReferences: []metav1.OwnerReference{{
-				APIVersion: gvk.ReferenceGrant.GroupVersion(),
+				APIVersion: gvk.ReferenceGrant.GroupVersion().String(),
 				Kind:       gvk.ReferenceGrant.Kind,
 				Name:       "wrong-type",
 				UID:        "1234",
@@ -90,7 +99,7 @@ func TestEnqueueForParentHandler(t *testing.T) {
 			Name:      "gateway-deployment",
 			Namespace: "ns",
 			OwnerReferences: []metav1.OwnerReference{{
-				APIVersion: gvk.KubernetesGateway.GroupVersion(),
+				APIVersion: gvk.KubernetesGateway.GroupVersion().String(),
 				Kind:       gvk.KubernetesGateway.Kind,
 				Name:       "gateway",
 				UID:        "1234",
@@ -110,7 +119,7 @@ func TestEnqueueForParentHandler(t *testing.T) {
 			Name:      "gateway-deployment",
 			Namespace: "ns",
 			OwnerReferences: []metav1.OwnerReference{{
-				APIVersion: gatewayv1alpha2.GroupVersion(),
+				APIVersion: gatewayv1alpha2.GroupVersion().String(),
 				Kind:       gatewayv1alpha2.Kind,
 				Name:       "gateway",
 				UID:        "1234",

@@ -23,12 +23,11 @@ import (
 	klabels "k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 
-	"istio.io/istio/pkg/config/schema/kubeclient"
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/test"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/internal/ptr"
+	"github.com/agentgateway/krt/internal/test"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kube"
 )
 
 type directClient[T controllers.Object, PT any, TL runtime.Object] struct {
@@ -38,7 +37,7 @@ type directClient[T controllers.Object, PT any, TL runtime.Object] struct {
 }
 
 func (d *directClient[T, PT, TL]) Get(name, namespace string) T {
-	api := kubeclient.GetClient[T, TL](d.client, namespace)
+	api := kube.GetClient[T, TL](d.client, namespace)
 	res, err := api.Get(context.Background(), name, metav1.GetOptions{})
 	if err != nil {
 		if !kerrors.IsNotFound(err) {
@@ -50,7 +49,7 @@ func (d *directClient[T, PT, TL]) Get(name, namespace string) T {
 }
 
 func (d *directClient[T, PT, TL]) List(namespace string, selector klabels.Selector) []T {
-	api := kubeclient.GetClient[T, TL](d.client, namespace)
+	api := kube.GetClient[T, TL](d.client, namespace)
 	res, err := api.List(context.Background(), metav1.ListOptions{
 		LabelSelector: selector.String(),
 	})
