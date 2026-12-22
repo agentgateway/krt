@@ -3,6 +3,7 @@
 package krt
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -46,8 +47,8 @@ func TestProcessor(t *testing.T) {
 		assert.Equal(t, reg.HasSynced(), false)
 
 		// Send some events. They are blocked
-		hs.Distribute([]Event[Named]{{New: &Named{Name: "a"}}}, true)
-		hs.Distribute([]Event[Named]{{New: &Named{Name: "b"}}}, true)
+		hs.Distribute(context.Background(), []Event[Named]{{New: &Named{Name: "a"}}}, true)
+		hs.Distribute(context.Background(), []Event[Named]{{New: &Named{Name: "b"}}}, true)
 		// Tracker should be empty since they are blocked
 		tracker.Empty()
 
@@ -73,8 +74,8 @@ func TestProcessor(t *testing.T) {
 		assert.Equal(t, reg.HasSynced(), false)
 
 		// Send some events. They are blocked
-		hs.Distribute([]Event[Named]{{New: &Named{Name: "a"}}}, true)
-		hs.Distribute([]Event[Named]{{New: &Named{Name: "b"}}}, true)
+		hs.Distribute(context.Background(), []Event[Named]{{New: &Named{Name: "a"}}}, true)
+		hs.Distribute(context.Background(), []Event[Named]{{New: &Named{Name: "b"}}}, true)
 		// Tracker should be empty since they are blocked
 		tracker.Empty()
 
@@ -103,15 +104,15 @@ func TestProcessor(t *testing.T) {
 		assert.Equal(t, reg.HasSynced(), false)
 
 		// Send some events. They are blocked
-		hs.Distribute([]Event[Named]{{New: &Named{Name: "a"}}}, true)
-		hs.Distribute([]Event[Named]{{New: &Named{Name: "b"}}}, true)
+		hs.Distribute(context.Background(), []Event[Named]{{New: &Named{Name: "a"}}}, true)
+		hs.Distribute(context.Background(), []Event[Named]{{New: &Named{Name: "b"}}}, true)
 		// Tracker should be empty since they are blocked
 		tracker.Empty()
 
 		// Parent ready; we are still not ready!
 		close(ready)
 		assert.Equal(t, reg.HasSynced(), false)
-		hs.Distribute([]Event[Named]{{New: &Named{Name: "after"}}}, false)
+		hs.Distribute(context.Background(), []Event[Named]{{New: &Named{Name: "after"}}}, false)
 
 		allowEvent <- struct{}{}
 		tracker.WaitOrdered("add//init")
@@ -135,8 +136,8 @@ func TestProcessor(t *testing.T) {
 		assert.Equal(t, reg.HasSynced(), false)
 
 		// Send some events. They are blocked
-		hs.Distribute([]Event[Named]{{New: &Named{Name: "a"}}}, false)
-		hs.Distribute([]Event[Named]{{New: &Named{Name: "b"}}}, false)
+		hs.Distribute(context.Background(), []Event[Named]{{New: &Named{Name: "a"}}}, false)
+		hs.Distribute(context.Background(), []Event[Named]{{New: &Named{Name: "b"}}}, false)
 		// Tracker should be empty since they are blocked
 		tracker.Empty()
 		// We are not ready even though parent is synced since we haven't handled
@@ -169,8 +170,8 @@ func TestProcessor(t *testing.T) {
 	})
 }
 
-func BlockingBatchedTrackerHandler[T any](allowEvents chan struct{}, tracker *assert.Tracker[string]) func([]Event[T]) {
-	return func(o []Event[T]) {
+func BlockingBatchedTrackerHandler[T any](allowEvents chan struct{}, tracker *assert.Tracker[string]) func(context.Context, []Event[T]) {
+	return func(_ context.Context, o []Event[T]) {
 		<-allowEvents
 		tracker.Record(slices.Join(",", slices.Map(o, func(o Event[T]) string {
 			return fmt.Sprintf("%v/%v", o.Event, GetKey(o.Latest()))
@@ -178,8 +179,8 @@ func BlockingBatchedTrackerHandler[T any](allowEvents chan struct{}, tracker *as
 	}
 }
 
-func BatchedTrackerHandler[T any](tracker *assert.Tracker[string]) func([]Event[T]) {
-	return func(o []Event[T]) {
+func BatchedTrackerHandler[T any](tracker *assert.Tracker[string]) func(context.Context, []Event[T]) {
+	return func(_ context.Context, o []Event[T]) {
 		tracker.Record(slices.Join(",", slices.Map(o, func(o Event[T]) string {
 			return fmt.Sprintf("%v/%v", o.Event, GetKey(o.Latest()))
 		})...))

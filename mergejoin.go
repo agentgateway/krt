@@ -188,7 +188,7 @@ func (j *mergejoin[T]) GetKey(k string) *T {
 	return nil
 }
 
-func (j *mergejoin[T]) RegisterBatch(f func(e []Event[T]), runExistingState bool) HandlerRegistration {
+func (j *mergejoin[T]) RegisterBatch(f func(ctx context.Context, e []Event[T]), runExistingState bool) HandlerRegistration {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if !runExistingState {
@@ -220,7 +220,7 @@ func (j *mergejoin[T]) dump() CollectionDump {
 	}
 }
 
-func (j *mergejoin[T]) onSubCollectionEventHandler(o []Event[T]) {
+func (j *mergejoin[T]) onSubCollectionEventHandler(ctx context.Context, o []Event[T]) {
 	var events []Event[T]
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -290,7 +290,7 @@ func (j *mergejoin[T]) onSubCollectionEventHandler(o []Event[T]) {
 	if j.log.Enabled(context.Background(), slog.LevelDebug) {
 		j.log.Debug("calling handlers", "events", len(events))
 	}
-	j.eventHandlers.Distribute(events, !j.HasSynced())
+	j.eventHandlers.Distribute(ctx, events, !j.HasSynced())
 }
 
 func (j *mergejoin[T]) refreshEventsLocked(items []Event[T]) []Event[T] {
@@ -366,9 +366,9 @@ func (j *mergejoin[T]) runQueue() {
 	// Register with the list of collections
 	regs := []HandlerRegistration{}
 	for _, c := range j.collections.getCollections() {
-		regs = append(regs, c.RegisterBatch(func(events []Event[T]) {
+		regs = append(regs, c.RegisterBatch(func(ctx context.Context, events []Event[T]) {
 			j.queue.push(func() {
-				j.onSubCollectionEventHandler(events)
+				j.onSubCollectionEventHandler(ctx, events)
 			})
 		}, true))
 	}

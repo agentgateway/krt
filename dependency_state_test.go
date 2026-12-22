@@ -3,6 +3,7 @@
 package krt
 
 import (
+	"context"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -54,7 +55,7 @@ func TestCollectionChangingFilterKeyDependency(t *testing.T) {
 	}, opts.WithName("WaypointBindings")...)
 
 	tt := assert.NewTracker[string](t)
-	Bindings.Register(func(o Event[WaypointBinding]) {
+	Bindings.Register(func(_ context.Context, o Event[WaypointBinding]) {
 		tt.Record(o.Event.String() + "/" + GetKey(o.Latest()))
 	})
 	Bindings.WaitUntilSynced(stop)

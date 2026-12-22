@@ -3,6 +3,7 @@
 package krt_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -100,14 +101,14 @@ func TestStaticMetadata(t *testing.T) {
 }
 
 // TrackerHandler returns an object handler that records each event
-func TrackerHandler[T any](tracker *assert.Tracker[string]) func(krt.Event[T]) {
-	return func(o krt.Event[T]) {
+func TrackerHandler[T any](tracker *assert.Tracker[string]) func(context.Context, krt.Event[T]) {
+	return func(_ context.Context, o krt.Event[T]) {
 		tracker.Record(fmt.Sprintf("%v/%v", o.Event, krt.GetKey(o.Latest())))
 	}
 }
 
-func BatchedTrackerHandler[T any](tracker *assert.Tracker[string]) func([]krt.Event[T]) {
-	return func(o []krt.Event[T]) {
+func BatchedTrackerHandler[T any](tracker *assert.Tracker[string]) func(context.Context, []krt.Event[T]) {
+	return func(_ context.Context, o []krt.Event[T]) {
 		tracker.Record(slices.Join(",", slices.Map(o, func(o krt.Event[T]) string {
 			return fmt.Sprintf("%v/%v", o.Event, krt.GetKey(o.Latest()))
 		})...))

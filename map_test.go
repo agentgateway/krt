@@ -3,6 +3,7 @@
 package krt_test
 
 import (
+	"context"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -45,12 +46,12 @@ func TestMapCollection(t *testing.T) {
 				}
 			}, opts.With(mapOpts...)...)
 			tt := assert.NewTracker[string](t)
-			SimplePods.RegisterBatch(func(events []krt.Event[SimplePod]) {
+			SimplePods.RegisterBatch(func(ctx context.Context, events []krt.Event[SimplePod]) {
 				if len(events) == 0 {
 					tt.Record("empty")
 				}
 				for _, event := range events {
-					TrackerHandler[SimplePod](tt)(event)
+					TrackerHandler[SimplePod](tt)(ctx, event)
 				}
 			}, true)
 			// Add a pod and make sure we get the event for it in event handlers from the mapped collection

@@ -3,6 +3,7 @@
 package krt
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/agentgateway/krt/internal/ptr"
@@ -105,8 +106,8 @@ func (m *mapCollection[T, U]) ListFiltered(filter func(U) bool) []U {
 	return res
 }
 
-func (m *mapCollection[T, U]) RegisterBatch(handler func([]Event[U]), runExistingState bool) HandlerRegistration {
-	return m.collection.RegisterBatch(func(t []Event[T]) {
+func (m *mapCollection[T, U]) RegisterBatch(handler func(context.Context, []Event[U]), runExistingState bool) HandlerRegistration {
+	return m.collection.RegisterBatch(func(ctx context.Context, t []Event[T]) {
 		events := make([]Event[U], 0, len(t))
 		for _, o := range t {
 			e := Event[U]{
@@ -124,7 +125,7 @@ func (m *mapCollection[T, U]) RegisterBatch(handler func([]Event[U]), runExistin
 			events = append(events, e)
 		}
 		if len(events) > 0 {
-			handler(events)
+			handler(ctx, events)
 		}
 	}, runExistingState)
 }

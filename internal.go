@@ -3,6 +3,7 @@
 package krt
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 
@@ -13,10 +14,10 @@ import (
 
 // registerHandlerAsBatched is a helper to register the provided handler as a batched handler. This allows collections to
 // only implement RegisterBatch.
-func registerHandlerAsBatched[T any](c internalCollection[T], f func(o Event[T])) HandlerRegistration {
-	return c.RegisterBatch(func(events []Event[T]) {
+func registerHandlerAsBatched[T any](c internalCollection[T], f func(ctx context.Context, o Event[T])) HandlerRegistration {
+	return c.RegisterBatch(func(ctx context.Context, events []Event[T]) {
 		for _, o := range events {
-			f(o)
+			f(ctx, o)
 		}
 	}, true)
 }
@@ -95,7 +96,7 @@ type dependency struct {
 	filter filter
 }
 
-type erasedEventHandler = func(o []Event[any])
+type erasedEventHandler = func(ctx context.Context, o []Event[any])
 
 // registerDependency is an internal interface for things that can register dependencies.
 // This is called from Fetch to Collections, generally.

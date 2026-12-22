@@ -3,6 +3,7 @@
 package krt
 
 import (
+	"context"
 	"fmt"
 	"sync"
 
@@ -99,6 +100,10 @@ func NewMutableCollection[T any](synced Syncer, vals []T, opts ...CollectionOpti
 
 // DeleteObject deletes an object from the collection.
 func (s *staticList[T]) DeleteObject(k string) {
+	s.deleteObject(context.Background(), k)
+}
+
+func (s *staticList[T]) deleteObject(ctx context.Context, k string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old, f := s.vals.data[k]
@@ -107,10 +112,10 @@ func (s *staticList[T]) DeleteObject(k string) {
 		for _, index := range s.indexes {
 			index.delete(old, k)
 		}
-		s.eventHandlers.Distribute([]Event[T]{{
+		s.distribute(ctx, []Event[T]{{
 			Old:   &old,
 			Event: controllers.EventDelete,
-		}}, !s.HasSynced())
+		}})
 	}
 }
 
@@ -132,7 +137,7 @@ func (s StaticCollection[T]) DeleteObjects(filter func(obj T) bool) {
 		}
 	}
 	if len(removed) > 0 {
-		s.eventHandlers.Distribute(removed, !s.HasSynced())
+		s.distribute(context.Background(), removed)
 	}
 }
 
@@ -179,21 +184,26 @@ func (s StaticCollection[T]) Reset(newState []T) {
 	}
 	s.vals = newShrinkingMap(nv)
 	if len(updates) > 0 {
-		s.eventHandlers.Distribute(updates, !s.HasSynced())
+		s.distribute(context.Background(), updates)
 	}
+}
+
+// distribute sends a non-empty batch to handlers. Must be called with s.mu held.
+func (s *staticList[T]) distribute(ctx context.Context, events []Event[T]) {
+	s.eventHandlers.Distribute(ctx, events, !s.HasSynced())
 }
 
 // UpdateObject adds or updates an object into the collection.
 func (s *staticList[T]) UpdateObject(obj T) {
-	s.updateObject(obj, false)
+	s.updateObject(context.Background(), obj, false)
 }
 
 // ConditionalUpdateObject adds or updates an object into the collection.
 func (s *staticList[T]) ConditionalUpdateObject(obj T) {
-	s.updateObject(obj, true)
+	s.updateObject(context.Background(), obj, true)
 }
 
-func (s *staticList[T]) updateObject(obj T, conditional bool) {
+func (s *staticList[T]) updateObject(ctx context.Context, obj T, conditional bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	k := GetKey(obj)
@@ -212,7 +222,7 @@ func (s *staticList[T]) updateObject(obj T, conditional bool) {
 		for _, index := range s.indexes {
 			index.update(ev, k)
 		}
-		s.eventHandlers.Distribute([]Event[T]{ev}, !s.HasSynced())
+		s.distribute(ctx, []Event[T]{ev})
 	} else {
 		ev := Event[T]{
 			New:   &obj,
@@ -221,7 +231,7 @@ func (s *staticList[T]) updateObject(obj T, conditional bool) {
 		for _, index := range s.indexes {
 			index.update(ev, k)
 		}
-		s.eventHandlers.Distribute([]Event[T]{ev}, !s.HasSynced())
+		s.distribute(ctx, []Event[T]{ev})
 	}
 }
 
@@ -376,7 +386,7 @@ func (s *staticList[T]) Synced() Syncer {
 	return s.syncer
 }
 
-func (s *staticList[T]) RegisterBatch(f func(o []Event[T]), runExistingState bool) HandlerRegistration {
+func (s *staticList[T]) RegisterBatch(f func(ctx context.Context, o []Event[T]), runExistingState bool) HandlerRegistration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var objs []Event[T]

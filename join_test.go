@@ -3,6 +3,7 @@
 package krt_test
 
 import (
+	"context"
 	"sync"
 	"testing"
 
@@ -66,7 +67,7 @@ func testJoinInner(t *testing.T, options ...krt.CollectionOption) {
 		opts...,
 	)
 	last := atomic.NewString("")
-	j.Register(func(o krt.Event[Named]) {
+	j.Register(func(_ context.Context, o krt.Event[Named]) {
 		last.Store(o.Latest().ResourceName())
 	})
 	assert.EventuallyEqual(t, last.Load, "")
@@ -129,7 +130,7 @@ func testJoinRegisterBatch(t *testing.T, eventsAfterCollection bool, options ...
 	t.Run("initial state", func(t *testing.T) {
 		mu := sync.RWMutex{}
 		initialStateEvents := []krt.Event[NamedValue]{}
-		reg := j.RegisterBatch(func(events []krt.Event[NamedValue]) {
+		reg := j.RegisterBatch(func(_ context.Context, events []krt.Event[NamedValue]) {
 			mu.Lock()
 			defer mu.Unlock()
 			initialStateEvents = append(initialStateEvents, events...)
@@ -145,7 +146,7 @@ func testJoinRegisterBatch(t *testing.T, eventsAfterCollection bool, options ...
 	t.Run("no initial state", func(t *testing.T) {
 		mu := sync.RWMutex{}
 		events := []krt.Event[NamedValue]{}
-		reg := j.RegisterBatch(func(evts []krt.Event[NamedValue]) {
+		reg := j.RegisterBatch(func(_ context.Context, evts []krt.Event[NamedValue]) {
 			mu.Lock()
 			defer mu.Unlock()
 			events = append(events, evts...)
@@ -309,7 +310,7 @@ func TestJoinCollectionConflictResolution(t *testing.T) {
 
 	var mu sync.Mutex
 	events := []krt.Event[NamedValue]{}
-	j.Register(func(o krt.Event[NamedValue]) {
+	j.Register(func(_ context.Context, o krt.Event[NamedValue]) {
 		mu.Lock()
 		defer mu.Unlock()
 		events = append(events, o)

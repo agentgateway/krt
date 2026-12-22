@@ -3,6 +3,7 @@
 package krt
 
 import (
+	"context"
 	"fmt"
 	"sync"
 
@@ -107,7 +108,7 @@ func (j *join[T]) ListFiltered(filter func(T) bool) []T {
 	return res
 }
 
-func (j *join[T]) RegisterBatch(f func(o []Event[T]), runExistingState bool) HandlerRegistration {
+func (j *join[T]) RegisterBatch(f func(ctx context.Context, o []Event[T]), runExistingState bool) HandlerRegistration {
 	// Fast path for unchecked overlap: register directly with sub-collections (old behavior)
 	// This avoids the indirection layer of handleSubCollectionEvents and eventHandlers.Distribute
 	if j.uncheckedOverlap {
@@ -160,7 +161,7 @@ func (j joinHandlerRegistration) UnregisterHandler() {
 // handleSubCollectionEvents processes events from a sub-collection, refreshing them
 // based on the current state of all collections, then distributes to registered handlers.
 // This is only used for checked mode (uncheckedOverlap=false).
-func (j *join[T]) handleSubCollectionEvents(events []Event[T], sourceCollectionIdx int) {
+func (j *join[T]) handleSubCollectionEvents(ctx context.Context, events []Event[T], sourceCollectionIdx int) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 
@@ -182,7 +183,7 @@ func (j *join[T]) handleSubCollectionEvents(events []Event[T], sourceCollectionI
 		}
 	}
 
-	j.eventHandlers.Distribute(refreshedEvents, !j.HasSynced())
+	j.eventHandlers.Distribute(ctx, refreshedEvents, !j.HasSynced())
 }
 
 func (j *join[T]) getFromColIdx(idx int, key string) *T {
@@ -425,8 +426,8 @@ func JoinCollection[T any](cs []Collection[T], opts ...CollectionOption) Collect
 	var subHandlerRegs []HandlerRegistration
 	for idx, subCol := range c {
 		collectionIdx := idx // capture for closure
-		handler := func(events []Event[T]) {
-			j.handleSubCollectionEvents(events, collectionIdx)
+		handler := func(ctx context.Context, events []Event[T]) {
+			j.handleSubCollectionEvents(ctx, events, collectionIdx)
 		}
 		// run existing state to populate processedState
 		reg := subCol.RegisterBatch(handler, true)

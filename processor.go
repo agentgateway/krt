@@ -3,6 +3,7 @@
 package krt
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 
@@ -37,7 +38,7 @@ func newHandlerSet[O any]() *handlerSet[O] {
 }
 
 func (o *handlerSet[O]) Insert(
-	f func(o []Event[O]),
+	f func(ctx context.Context, o []Event[O]),
 	parentSynced Syncer,
 	initialEvents []Event[O],
 	stopCh <-chan struct{},
@@ -76,7 +77,7 @@ func (o *handlerSet[O]) Insert(
 		})
 	}
 	o.mu.Unlock()
-	l.send(initialEvents, true)
+	l.send(context.Background(), initialEvents, true)
 	if sendSynced {
 		select {
 		case <-l.stop:
@@ -100,11 +101,12 @@ func (o *handlerSet[O]) remove(p *processorListener[O]) {
 	close(p.addCh)
 }
 
-func (o *handlerSet[O]) Distribute(events []Event[O], initialSync bool) {
+// Distribute sends events to every handler. ctx is passed through to each handler unchanged.
+func (o *handlerSet[O]) Distribute(ctx context.Context, events []Event[O], initialSync bool) {
 	o.mu.RLock()
 	defer o.mu.RUnlock()
 	for listener := range o.handlers {
-		listener.send(slices.Clone(events), initialSync)
+		listener.send(ctx, slices.Clone(events), initialSync)
 	}
 }
 
@@ -141,7 +143,7 @@ type processorListener[O any] struct {
 	addCh  chan any
 	stop   <-chan struct{}
 
-	handler func(o []Event[O])
+	handler func(ctx context.Context, o []Event[O])
 
 	syncTracker *countingTracker
 
@@ -154,7 +156,7 @@ type processorListener[O any] struct {
 }
 
 func newProcessListener[O any](
-	handler func(o []Event[O]),
+	handler func(ctx context.Context, o []Event[O]),
 	upstreamSyncer Syncer,
 	stop <-chan struct{},
 ) *processorListener[O] {
@@ -170,11 +172,12 @@ func newProcessListener[O any](
 }
 
 type eventSet[O any] struct {
+	ctx             context.Context
 	event           []Event[O]
 	isInInitialList bool
 }
 
-func (p *processorListener[O]) send(event []Event[O], isInInitialList bool) {
+func (p *processorListener[O]) send(ctx context.Context, event []Event[O], isInInitialList bool) {
 	if isInInitialList {
 		// Mark how many items we have left to process
 		p.syncTracker.Start(len(event))
@@ -182,7 +185,7 @@ func (p *processorListener[O]) send(event []Event[O], isInInitialList bool) {
 	select {
 	case <-p.stop:
 		return
-	case p.addCh <- eventSet[O]{event: event, isInInitialList: isInInitialList}:
+	case p.addCh <- eventSet[O]{ctx: ctx, event: event, isInInitialList: isInInitialList}:
 	}
 }
 
@@ -245,7 +248,7 @@ func (p *processorListener[O]) run() {
 				p.syncTracker.ParentSynced()
 			}
 			if len(next.event) > 0 {
-				p.handler(next.event)
+				p.handler(next.ctx, next.event)
 			}
 			if next.isInInitialList {
 				p.syncTracker.Finished(len(next.event))

@@ -3,6 +3,7 @@
 package krt_test
 
 import (
+	"context"
 	"fmt"
 	"math/rand"
 	"strings"
@@ -25,7 +26,7 @@ type Rig[T any] interface {
 	List() []T
 	ListFiltered(func(T) bool) []T
 	Metadata() krt.Metadata
-	Register(func(krt.Event[T])) krt.HandlerRegistration
+	Register(func(context.Context, krt.Event[T])) krt.HandlerRegistration
 	WaitUntilSynced(<-chan struct{}) bool
 	CreateObject(key string)
 	// ReplaceKey removes oldKey and adds newKey.
@@ -59,7 +60,7 @@ type staticRig struct {
 	krt.StaticCollection[Named]
 }
 
-func (r *staticRig) Register(f func(krt.Event[Named])) krt.HandlerRegistration {
+func (r *staticRig) Register(f func(context.Context, krt.Event[Named])) krt.HandlerRegistration {
 	return r.AsCollection().Register(f)
 }
 
@@ -267,7 +268,7 @@ func runConformance[T any](t *testing.T, factory func(t *testing.T) Rig[T]) {
 	removeHandler.WaitOrdered("add/a/b")
 
 	// Add a new handler that blocks events. This should not block the other handlers
-	delayedSynced := collection.Register(func(o krt.Event[T]) {
+	delayedSynced := collection.Register(func(_ context.Context, o krt.Event[T]) {
 		<-stop
 	})
 	// This should never be synced

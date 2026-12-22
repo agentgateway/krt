@@ -3,6 +3,7 @@
 package krt
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/agentgateway/krt/controllers"
@@ -31,7 +32,7 @@ func NewStatusManyCollection[I controllers.Object, IStatus, O any](
 	status := NewMutableCollection[ObjectWithStatus[I, IStatus]](statusSynced, nil, statusOpts...)
 	// When input is deleted, the transformation function wouldn't run.
 	// So we need to handle that explicitly
-	cleanupOnRemoval := func(i []Event[I]) {
+	cleanupOnRemoval := func(_ context.Context, i []Event[I]) {
 		for _, e := range i {
 			if e.Event == controllers.EventDelete {
 				status.DeleteObject(GetKey(e.Latest()))

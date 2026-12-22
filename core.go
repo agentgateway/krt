@@ -4,6 +4,7 @@ package krt
 
 import (
 	"cmp"
+	"context"
 
 	"github.com/agentgateway/krt/controllers"
 	"github.com/agentgateway/krt/internal/logging"
@@ -68,7 +69,8 @@ func (t *collection[T]) ListSortedBy[K cmp.Ordered](extract func(T) K) []T {
 }
 
 // Register adds an event watcher to the collection. Any time an item in the collection changes, the handler is called.
-func (t *collection[T]) Register(f func(Event[T])) HandlerRegistration {
+// See RegisterBatch for the meaning of ctx.
+func (t *collection[T]) Register(f func(ctx context.Context, ev Event[T])) HandlerRegistration {
 	return registerHandlerAsBatched(t.internalCollection, f)
 }
 
@@ -115,7 +117,12 @@ type EventStream[T any] interface {
 	// Additionally, skipping the default behavior of "send all current state through the handler" can be turned off.
 	// This is important when we register in a handler itself, which would cause duplicative events.
 	// Handlers MUST not mutate the event list.
-	RegisterBatch(f func(o []Event[T]), runExistingState bool) HandlerRegistration
+	//
+	// ctx belongs to the change that produced the batch. A collection passes the ctx of the input batch it
+	// processed on to the batch it emits, so ctx follows a change through the graph. Batches that replay
+	// existing state, and batches from sources that have no ctx of their own, carry context.Background().
+	// ctx is never cancelled; it carries values (such as trace spans), not deadlines.
+	RegisterBatch(f func(ctx context.Context, o []Event[T]), runExistingState bool) HandlerRegistration
 }
 
 // internalCollection extends collectionTrait for internal usage. All collection implementations must implement this
@@ -164,7 +171,7 @@ type Singleton[T any] interface {
 	// Get returns the object, or nil if there is none.
 	Get() *T
 	// Register adds an event watcher to the object. Any time it changes, the handler will be called
-	Register(f func(o Event[T])) HandlerRegistration
+	Register(f func(ctx context.Context, o Event[T])) HandlerRegistration
 	AsCollection() Collection[T]
 	Metadata() Metadata
 }

@@ -3,6 +3,7 @@
 package krt
 
 import (
+	"context"
 	"fmt"
 
 	"k8s.io/client-go/tools/cache"
@@ -274,8 +275,11 @@ func (i indexCollection[K, O]) Metadata() Metadata {
 	return i.metadata
 }
 
-func (i indexCollection[K, O]) RegisterBatch(f func(o []Event[IndexObject[K, O]]), runExistingState bool) HandlerRegistration {
-	return i.idx.c.RegisterBatch(func(o []Event[O]) {
+func (i indexCollection[K, O]) RegisterBatch(
+	f func(ctx context.Context, o []Event[IndexObject[K, O]]),
+	runExistingState bool,
+) HandlerRegistration {
+	return i.idx.c.RegisterBatch(func(ctx context.Context, o []Event[O]) {
 		allKeys := sets.New[K]()
 		for _, ev := range o {
 			if ev.Old != nil {
@@ -304,7 +308,7 @@ func (i indexCollection[K, O]) RegisterBatch(f func(o []Event[IndexObject[K, O]]
 				})
 			}
 		}
-		f(downstream)
+		f(ctx, downstream)
 	}, runExistingState)
 }
 

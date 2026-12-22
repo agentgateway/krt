@@ -3,6 +3,7 @@
 package krt
 
 import (
+	"context"
 	"fmt"
 	"sync/atomic"
 
@@ -92,12 +93,12 @@ func (d *static[T]) Metadata() Metadata {
 	return d.metadata
 }
 
-func (d *static[T]) RegisterBatch(f func(o []Event[T]), runExistingState bool) HandlerRegistration {
+func (d *static[T]) RegisterBatch(f func(ctx context.Context, o []Event[T]), runExistingState bool) HandlerRegistration {
 	reg := d.eventHandlers.Insert(f)
 	if runExistingState {
 		v := d.val.Load()
 		if v != nil {
-			f([]Event[T]{{
+			f(context.Background(), []Event[T]{{
 				New:   v,
 				Event: controllers.EventAdd,
 			}})
@@ -136,13 +137,17 @@ func (d *static[T]) WaitUntilSynced(stop <-chan struct{}) bool {
 }
 
 func (d *static[T]) Set(now *T) {
+	d.set(context.Background(), now)
+}
+
+func (d *static[T]) set(ctx context.Context, now *T) {
 	old := d.val.Swap(now)
 	if old == now {
 		return
 	}
 	events := toEvents(old, now)
 	for _, h := range d.eventHandlers.Get() {
-		h(events)
+		h(ctx, events)
 	}
 }
 
@@ -259,7 +264,7 @@ func (c collectionAdapter[T]) Metadata() Metadata {
 	return c.c.Metadata()
 }
 
-func (c collectionAdapter[T]) Register(f func(o Event[T])) HandlerRegistration {
+func (c collectionAdapter[T]) Register(f func(ctx context.Context, o Event[T])) HandlerRegistration {
 	return c.c.Register(f)
 }
 

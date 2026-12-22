@@ -4,6 +4,7 @@ package krt_test
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -315,7 +316,7 @@ func TestCollectionHandlerSync(t *testing.T) {
 	SimplePods := SimplePodCollection(pods, opts)
 	gotEvent := atomic.NewBool(false)
 	var reg krt.HandlerRegistration
-	reg = SimplePods.Register(func(o krt.Event[SimplePod]) {
+	reg = SimplePods.Register(func(_ context.Context, o krt.Event[SimplePod]) {
 		assert.Equal(t, reg.HasSynced(), false)
 		gotEvent.Store(true)
 	})

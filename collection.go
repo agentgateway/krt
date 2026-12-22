@@ -232,7 +232,7 @@ type manyCollection[I, O any] struct {
 	metadata     Metadata
 
 	// onPrimaryInputEventHandler is a specialized internal handler that runs synchronously when a primary input changes
-	onPrimaryInputEventHandler func(o []Event[I])
+	onPrimaryInputEventHandler func(ctx context.Context, o []Event[I])
 
 	// seq orders queued events against recomputations. An event is stamped when it is enqueued, after its change is
 	// visible to readers. A queued task is stamped before it reads any state, so it observes every change whose
@@ -305,19 +305,19 @@ type handlers[O any] struct {
 }
 
 type singletonHandlerRegistration[O any] struct {
-	fn func(o []Event[O])
+	fn func(ctx context.Context, o []Event[O])
 }
 
-func (o *handlers[O]) MarkInitialized() []func(o []Event[O]) {
+func (o *handlers[O]) MarkInitialized() []func(ctx context.Context, o []Event[O]) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.init = true
-	return slices.Map(o.h, func(e *singletonHandlerRegistration[O]) func(o []Event[O]) {
+	return slices.Map(o.h, func(e *singletonHandlerRegistration[O]) func(ctx context.Context, o []Event[O]) {
 		return e.fn
 	})
 }
 
-func (o *handlers[O]) Insert(f func(o []Event[O])) *singletonHandlerRegistration[O] {
+func (o *handlers[O]) Insert(f func(ctx context.Context, o []Event[O])) *singletonHandlerRegistration[O] {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	reg := &singletonHandlerRegistration[O]{fn: f}
@@ -333,10 +333,10 @@ func (o *handlers[O]) Delete(toRemove *singletonHandlerRegistration[O]) {
 	})
 }
 
-func (o *handlers[O]) Get() []func(o []Event[O]) {
+func (o *handlers[O]) Get() []func(ctx context.Context, o []Event[O]) {
 	o.mu.RLock()
 	defer o.mu.RUnlock()
-	return slices.Map(o.h, func(e *singletonHandlerRegistration[O]) func(o []Event[O]) {
+	return slices.Map(o.h, func(e *singletonHandlerRegistration[O]) func(ctx context.Context, o []Event[O]) {
 		return e.fn
 	})
 }
@@ -488,7 +488,7 @@ func (h *manyCollection[I, O]) index(name string, extract func(o O) []string) in
 // onPrimaryInputEvent takes a list of I's that changed and reruns the handler over them.
 // This is called either when I directly changes, or if a secondary dependency changed. In this case, we compute which I's depended
 // on the secondary dependency, and call onPrimaryInputEvent with them
-func (h *manyCollection[I, O]) onPrimaryInputEvent(items []Event[I], eventSeq uint64) {
+func (h *manyCollection[I, O]) onPrimaryInputEvent(ctx context.Context, items []Event[I], eventSeq uint64) {
 	// Stamp this recomputation before reading the latest inputs below.
 	recomputeSeq := h.seq.Add(1)
 	// Between the events being enqueued and now, the input may have changed. Update with latest info.
@@ -508,12 +508,13 @@ func (h *manyCollection[I, O]) onPrimaryInputEvent(items []Event[I], eventSeq ui
 		}
 		items[idx] = ev
 	}
-	h.handleChangedPrimaryInputEvents(items, eventSeq, recomputeSeq)
+	h.handleChangedPrimaryInputEvents(ctx, items, eventSeq, recomputeSeq)
 }
 
 // handleChangedPrimaryInputEvents takes a list of I's that changed and reruns the handler over them.
 // eventSeq is the stamp of the queued event that produced items, and recomputeSeq the stamp of this recomputation.
-func (h *manyCollection[I, O]) handleChangedPrimaryInputEvents(items []Event[I], eventSeq, recomputeSeq uint64) {
+// ctx is the ctx of the batch that produced items; it is passed on to the events this emits.
+func (h *manyCollection[I, O]) handleChangedPrimaryInputEvents(ctx context.Context, items []Event[I], eventSeq, recomputeSeq uint64) {
 	var events []Event[O]
 	emit := func(key Key[O], event Event[O]) {
 		for _, index := range h.indexes {
@@ -540,11 +541,11 @@ func (h *manyCollection[I, O]) handleChangedPrimaryInputEvents(items []Event[I],
 			continue
 		}
 
-		ctx := &collectionDependencyTracker[I, O]{manyCollection: h, key: iKey}
-		results := slices.GroupUnique(h.transformation(ctx, i), getTypedKey[O])
+		tracker := &collectionDependencyTracker[I, O]{manyCollection: h, key: iKey}
+		results := slices.GroupUnique(h.transformation(tracker, i), getTypedKey[O])
 		recomputedResults[idx] = results
 		// Store new dependency state, to insert in the next loop under the lock
-		pendingDepStateUpdates[idx] = ctx
+		pendingDepStateUpdates[idx] = tracker
 	}
 
 	// Now acquire the full lock.
@@ -577,13 +578,13 @@ func (h *manyCollection[I, O]) handleChangedPrimaryInputEvents(items []Event[I],
 			h.collectionState.inputs.delete(iKey)
 			h.dependencyState.delete(iKey)
 		} else {
-			ctx := pendingDepStateUpdates[idx]
-			if ctx == nil {
+			tracker := pendingDepStateUpdates[idx]
+			if tracker == nil {
 				// Skipped above, as the current result is already up to date.
 				continue
 			}
 			results := recomputedResults[idx]
-			if ctx.discardUpdate {
+			if tracker.discardUpdate {
 				// Called when the collection explicitly calls DiscardResult() on the context.
 				// This is typically used when we want to retain the last-correct state.
 				_, alreadyHasAResult := h.collectionState.mappings.data[iKey]
@@ -594,7 +595,7 @@ func (h *manyCollection[I, O]) handleChangedPrimaryInputEvents(items []Event[I],
 				}
 				h.log.Debug("would discard result, but it is the first so including it", "iKey", iKey)
 			}
-			h.dependencyState.update(iKey, ctx.d, recomputeSeq)
+			h.dependencyState.update(iKey, tracker.d, recomputeSeq)
 			oldKeys := h.collectionState.mappings.data[iKey]
 			newKeys := oldKeys.forUpdate(len(results))
 			for key := range oldKeys.all {
@@ -638,7 +639,7 @@ func (h *manyCollection[I, O]) handleChangedPrimaryInputEvents(items []Event[I],
 	if h.log.Enabled(context.Background(), slog.LevelDebug) {
 		h.log.Debug("calling handlers", "events", len(events))
 	}
-	h.eventHandlers.Distribute(events, !h.HasSynced())
+	h.eventHandlers.Distribute(ctx, events, !h.HasSynced())
 }
 
 func (h *manyCollection[I, O]) Metadata() Metadata {
@@ -699,7 +700,7 @@ func newManyCollection[I, O any](
 	cc Collection[I],
 	hf TransformationMulti[I, O],
 	opts collectionOptions,
-	onPrimaryInputEventHandler func([]Event[I]),
+	onPrimaryInputEventHandler func(context.Context, []Event[I]),
 ) internalCollection[O] {
 	h := &manyCollection[I, O]{
 		transformation: hf,
@@ -753,13 +754,13 @@ func (h *manyCollection[I, O]) runQueue() {
 		return
 	}
 	// Now register to our primary collection. On any event, we will enqueue the update.
-	parentReg := c.RegisterBatch(func(o []Event[I]) {
+	parentReg := c.RegisterBatch(func(ctx context.Context, o []Event[I]) {
 		if h.onPrimaryInputEventHandler != nil {
-			h.onPrimaryInputEventHandler(o)
+			h.onPrimaryInputEventHandler(ctx, o)
 		}
 		seq := h.seq.Add(1)
 		h.queue.push(func() {
-			h.onPrimaryInputEvent(o, seq)
+			h.onPrimaryInputEvent(ctx, o, seq)
 		})
 	}, true)
 	// Wait for everything initial state to be enqueued
@@ -785,7 +786,12 @@ func (h *manyCollection[I, O]) runQueue() {
 
 // Handler is called when a dependency changes. We will take as inputs the item that changed.
 // Then we find all of our own values (I) that changed and onPrimaryInputEvent() them
-func (h *manyCollection[I, O]) onSecondaryDependencyEvent(sourceCollection collectionUID, events []Event[any], eventSeq uint64) {
+func (h *manyCollection[I, O]) onSecondaryDependencyEvent(
+	ctx context.Context,
+	sourceCollection collectionUID,
+	events []Event[any],
+	eventSeq uint64,
+) {
 	// Stamp this recomputation before reading the latest inputs below.
 	recomputeSeq := h.seq.Add(1)
 	// A secondary dependency changed...
@@ -826,7 +832,7 @@ func (h *manyCollection[I, O]) onSecondaryDependencyEvent(sourceCollection colle
 			})
 		}
 	}
-	h.handleChangedPrimaryInputEvents(toRun, eventSeq, recomputeSeq)
+	h.handleChangedPrimaryInputEvents(ctx, toRun, eventSeq, recomputeSeq)
 }
 
 // nolint: unused // it is used to implement interface
@@ -862,7 +868,7 @@ func (h *manyCollection[I, O]) ListFiltered(filter func(O) bool) (res []O) {
 	return res
 }
 
-func (h *manyCollection[I, O]) RegisterBatch(f func(o []Event[O]), runExistingState bool) HandlerRegistration {
+func (h *manyCollection[I, O]) RegisterBatch(f func(ctx context.Context, o []Event[O]), runExistingState bool) HandlerRegistration {
 	if !runExistingState {
 		// If we don't to run the initial state this is simple, we just register the handler.
 		h.mu.Lock()
@@ -951,10 +957,10 @@ func (i *collectionDependencyTracker[I, O]) registerDependency(
 		if !syncer.WaitUntilSynced(i.stop) {
 			return
 		}
-		h := register(func(o []Event[any]) {
+		h := register(func(ctx context.Context, o []Event[any]) {
 			seq := i.seq.Add(1)
 			i.queue.push(func() {
-				i.onSecondaryDependencyEvent(d.id, o, seq)
+				i.onSecondaryDependencyEvent(ctx, d.id, o, seq)
 			})
 		})
 		i.mu.Lock()

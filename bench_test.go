@@ -3,6 +3,7 @@
 package krt_test
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net"
@@ -59,7 +60,7 @@ func NewModern(c kube.Client, events chan string, _ <-chan struct{}) {
 			ServiceNames: slices.Map(services, func(e *v1.Service) string { return e.Name }),
 		}
 	})
-	Workloads.Register(func(e krt.Event[Workload]) {
+	Workloads.Register(func(_ context.Context, e krt.Event[Workload]) {
 		events <- fmt.Sprintf(e.Latest().Name, e.Event)
 	})
 }

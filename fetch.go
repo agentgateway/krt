@@ -82,8 +82,8 @@ func fetch[T any](ctx HandlerContext, cc Collection[T], allowMissingContext bool
 		h := ctx.(registerDependency)
 		// Important: register before we List(), so we cannot miss any events
 		h.registerDependency(d, c, func(f erasedEventHandler) HandlerRegistration {
-			ff := func(o []Event[T]) {
-				f(slices.Map(o, castEvent[T, any]))
+			ff := func(ctx context.Context, o []Event[T]) {
+				f(ctx, slices.Map(o, castEvent[T, any]))
 			}
 			// Skip calling all the existing state for secondary dependencies, otherwise we end up with a deadlock due to
 			// rerunning the same collection's recomputation at the same time (once for the initial event, then for the initial registration).
