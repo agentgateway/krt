@@ -75,17 +75,10 @@ func (reg *Registry) IsClusterScoped(gvr schema.GroupVersionResource) bool {
 	return reg.resources[gvr].clusterScoped
 }
 
-// Register binds the non-pointer resource and list types to a REST resource.
-// The Go type name supplies the Kubernetes kind. Resources are namespaced
-// by default. Pass ClusterScoped for resources such as nodes.
-func Register[T, L any, P interface {
+func registerResource[T any, P interface {
 	*T
 	object.Object
-}, PL interface {
-	*L
-	runtime.Object
-	metav1.ListInterface
-}](reg *Registry, r schema.GroupVersionResource, opts ...ResourceOption) {
+}](reg *Registry, r schema.GroupVersionResource, opts []ResourceOption) resource {
 	gv := r.GroupVersion()
 	kind := gv.WithKind(reflect.TypeFor[T]().Name())
 	if _, ok := reg.resources[r]; ok {
@@ -101,20 +94,56 @@ func Register[T, L any, P interface {
 	for _, opt := range opts {
 		opt(&options)
 	}
-	res := resource{kind: kind, clusterScoped: options.ClusterScoped}
-	reg.byKind[kind] = r
-	create := func() P { return new(T) }
-	createList := func() PL { return new(L) }
-	reg.Scheme.AddKnownTypes(gv, create(), createList())
+	reg.Scheme.AddKnownTypes(gv, P(new(T)))
 	metav1.AddToGroupVersion(reg.Scheme, gv)
+	reg.byKind[kind] = r
 	reg.byType[reflect.TypeFor[P]()] = r
+	return resource{kind: kind, clusterScoped: options.ClusterScoped}
+}
 
-	client := func(c ClientGetter, ns string) kubetypes.ReadWriteAPI[P, PL] {
-		if options.ClusterScoped {
+// RegisterWriteOnly registers a resource without a list type, such as TokenReview.
+// Use GetWriteClient to access it. Scope and duplicate checks match Register.
+func RegisterWriteOnly[T any, P interface {
+	*T
+	object.Object
+}](reg *Registry, r schema.GroupVersionResource, opts ...ResourceOption) {
+	res := registerResource[T, P](reg, r, opts)
+	create := func() P { return new(T) }
+	res.newClient = func(c ClientGetter, ns string) any {
+		if res.clusterScoped {
 			ns = ""
 		}
 		if f := c.Fake(); f != nil {
-			return gentype.NewFakeClientWithList(f, ns, r, kind, create, createList,
+			return gentype.NewFakeClient(f, ns, r, res.kind, create)
+		}
+		return gentype.NewClient(r.Resource, c.RESTClientFor(r.GroupVersion()), reg.parameterCodec, ns, create)
+	}
+	reg.resources[r] = res
+}
+
+// Register binds the non-pointer resource and list types to a REST resource.
+// The Go type name supplies the Kubernetes kind. Resources are namespaced
+// by default. Pass ClusterScoped for resources such as nodes.
+func Register[T, L any, P interface {
+	*T
+	object.Object
+}, PL interface {
+	*L
+	runtime.Object
+	metav1.ListInterface
+}](reg *Registry, r schema.GroupVersionResource, opts ...ResourceOption) {
+	res := registerResource[T, P](reg, r, opts)
+	gv := r.GroupVersion()
+	create := func() P { return new(T) }
+	createList := func() PL { return new(L) }
+	reg.Scheme.AddKnownTypes(gv, createList())
+
+	client := func(c ClientGetter, ns string) kubetypes.ReadWriteAPI[P, PL] {
+		if res.clusterScoped {
+			ns = ""
+		}
+		if f := c.Fake(); f != nil {
+			return gentype.NewFakeClientWithList(f, ns, r, res.kind, create, createList,
 				func(dst, src PL) {
 					dst.SetResourceVersion(src.GetResourceVersion())
 					dst.SetContinue(src.GetContinue())
@@ -170,5 +199,9 @@ func GetWriteClient[T runtime.Object](c ClientGetter, namespace string) kubetype
 
 func GetClient[T, L runtime.Object](c ClientGetter, namespace string) kubetypes.ReadWriteAPI[T, L] {
 	r, _ := c.Registry().ResourceFor(reflect.TypeFor[T]())
-	return c.Registry().resources[r].newClient(c, namespace).(kubetypes.ReadWriteAPI[T, L])
+	res := c.Registry().resources[r]
+	if res.listWatch == nil {
+		panic("cannot read write-only resource: " + r.String())
+	}
+	return res.newClient(c, namespace).(kubetypes.ReadWriteAPI[T, L])
 }

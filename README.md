@@ -81,7 +81,7 @@ If a `Pod` changes in a way that does not impact the `SimplePod` (for example, a
 
 ## Key Primitives
 
-The most important primitive provided is the `Collection` interface.
+The most important primitive provided is the `Collection`.
 This is basically an `Informer`, but not tied to Kubernetes.
 
 Currently, there are three ways to build a `Collection`:

@@ -54,6 +54,9 @@ func GetInformerFilteredFromGVR(c ClientGetter, opts kubetypes.InformerOptions, 
 			if !ok {
 				panic("unregistered informer resource: " + r.String())
 			}
+			if res.listWatch == nil {
+				panic("cannot watch write-only resource: " + r.String())
+			}
 			var err error
 			obj, err = c.Registry().Scheme.New(res.kind)
 			if err != nil {
