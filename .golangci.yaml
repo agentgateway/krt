@@ -1,0 +1,54 @@
+version: "2"
+run:
+  tests: true
+# Based on agentgateway's controller/.golangci.yaml. Style linters that would rewrite large amounts
+# of code (modernize, sloglint, importas, depguard) are left out to stay close to the istio sources.
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - copyloopvar
+    - gosec
+    - ineffassign
+    - misspell
+    - nakedret
+    - predeclared
+    - staticcheck
+    - unconvert
+    - unparam
+    - unused
+    - usestdlibvars
+    - whitespace
+  settings:
+    nakedret:
+      max-func-lines: 0
+    staticcheck:
+      checks:
+        - SA1019 # deprecated usage
+        - ST1019 # duplicate imports
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+formatters:
+  enable:
+    - gofmt
+    - goimports
+    - gci
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - blank
+        - dot
+        - localmodule
+      custom-order: true
+  exclusions:
+    generated: lax

@@ -1,16 +1,4 @@
-// Copyright Istio Authors
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright Istio Authors. Derived from Istio (https://github.com/istio/istio) under the Apache License 2.0; modified.
 
 package krt_test
 
@@ -88,7 +76,6 @@ func TestNewInformer(t *testing.T) {
 }
 
 func TestUnregisteredTypeCollection(t *testing.T) {
-	t.Skip("TODO(port): fork fake client (kube/fake.go) does not populate TypeMeta on informer objects, istio's does")
 	opts := testOptions(t)
 	np := &v1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{
@@ -102,7 +89,8 @@ func TestUnregisteredTypeCollection(t *testing.T) {
 	c := kube.NewFakeClient(registry, np)
 	npcoll := krt.NewInformer[*v1.NetworkPolicy](c, opts.WithName("NetworkPolicies")...)
 	c.RunAndWait(test.NewStop(t))
-	assert.Equal(t, npcoll.List(), []*v1.NetworkPolicy{kubetest.EnsureTypeMeta(np)})
+	// Unlike istio's fake client, TypeMeta is left unset. This matches a real typed client.
+	assert.Equal(t, npcoll.List(), []*v1.NetworkPolicy{np})
 }
 
 func TestInformerCollectionMetadata(t *testing.T) {
